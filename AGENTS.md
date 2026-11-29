@@ -75,6 +75,9 @@ use `ra.device_identity()` only when the physical device matters.
 
 ## ALWAYS / NEVER Rules
 
+- **ALWAYS** commit completed work. Stage only files belonging to the task;
+  preserve unrelated working-tree changes.
+
 ### Output
 - **ALWAYS** escape untrusted text with `ra.esc()` (backtick and backslash are
   micron control characters). Wrap fetched preformatted text in `ra.literal()`.
@@ -115,3 +118,44 @@ use `ra.device_identity()` only when the physical device matters.
 4. Commit, push, `RNS_APPS_HOST=root@<host> ./deploy.sh`
 5. Verify over Reticulum: `docker exec rns-apps python3 /opt/rns-apps/tools/rns_fetch.py --rnsconfig /data/reticulum <node hash> /page/<page>.mu`
 6. Changes under `docker/` publish a new image via Actions; then pull and recreate the container
+
+## Terminal client testing on the Debian dev LXC
+
+NomadNet is installed with pipx (`~/.local/bin/nomadnet`). A separate,
+non-sysop test identity and Reticulum connection live in
+`~/.config/rns-apps-test/{nomadnetwork,reticulum}`. These are local runtime
+files: do not commit their contents or copy the identity. The test profile
+does not automatically announce at startup or sync LXMF. It connects to the
+existing MaineLAN backbone and identifies to the saved gateway on connection;
+do not change the user's default client profile.
+
+The dedicated `rns-apps-test` tmux server can keep the client running between
+tests. Start it if it is not already running:
+
+```bash
+tmux -L rns-apps-test new-session -d -s nomadnet -x 120 -y 40 \
+  'nomadnet --textui --config "$HOME/.config/rns-apps-test/nomadnetwork" --rnsconfig "$HOME/.config/rns-apps-test/reticulum"'
+tmux -L rns-apps-test capture-pane -p -t nomadnet
+```
+
+When running inside Herdr, `herdr --skill` gives the current pane-control
+instructions. Create a sibling pane without taking focus, attach it using
+`tmux -L rns-apps-test attach-session -t nomadnet`, and use Herdr pane
+`send-keys`, `send-text`, and `read` to drive it. Use the pane ID returned by
+Herdr; do not assume a fixed ID. A narrow split can make NomadNet's two-column
+interface difficult to read. For a 120-column test screen, run
+`tmux -L rns-apps-test set-window-option -t nomadnet window-size manual`
+and `tmux -L rns-apps-test resize-window -t nomadnet -x 120 -y 40`, then
+inspect the full screen with `capture-pane`. To leave the client running,
+detach with tmux's `Ctrl+B`, `D` before closing a pane you created.
+
+In a fresh client, select **Network** (Tab, Right, Enter from Conversations),
+Tab into the browser, then Ctrl+U to enter `<node-hash>:/page/index.mu`.
+Obtain the current node hash locally with the existing node-info workflow;
+do not commit it. For another page, Ctrl+U, Ctrl+A, Ctrl+K, enter the new URL,
+and press Enter. Inspect the rendered page and exercise its links and forms;
+the About page shows whether the gateway sees the test identity. Other nodes
+may still see this client as a guest. Use a non-sysop test identity and avoid creating live posts or other
+persistent data unless the task calls for it. The terminal client verifies
+NomadNet rendering; it does not replace MeshChat testing or the Reticulum
+fetch in the release checklist.
