@@ -137,6 +137,11 @@
         "name": "BOTANY",
         "description": "Grow a plant",
         "page": "astro"
+      },
+      {
+        "name": "LORD",
+        "description": "Legend of the Red Dragon",
+        "page": "lord"
       }
     ]
   }
