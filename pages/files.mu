@@ -6,7 +6,7 @@ Anyone can browse and download. Downloads are served by NomadNet itself
 (/file/a<area>/<name>), so they work in NomadNet, MeshChat and Sideband.
 Uploads arrive by LXMF and wait for sysop approval (see sysop page).
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 PER_PAGE = 8
 
 
@@ -37,11 +37,9 @@ def upload_help(ident, note=""):
         out += [ra.color(note, ra.C_OK), ""]
     out += [ra.link("Message me to start an upload", "files", a="invite"),
             ra.dim("The node sends you a message from '{}'.".format(name)),
-            ra.dim("Reply to it with your file attached and a short"),
-            ra.dim("description. Limit 2 MB. A sysop approves each file."), ""]
+            ra.dim("Reply with your file attached and a short description. The limit is 2 MB. A sysop approves each file."), ""]
     if not rec.get("lxmf"):
-        out += [ra.dim("No message arriving? Find '{}' under".format(name)), ra.dim("Announces and message it. Include your handle and"),
-                ra.dim("this code the first time: ") + ra.color(ra.link_code(ident), ra.C_OK), ""]
+        out += [ra.dim("If the message does not arrive, find '{}' under Announces and message it. Include your handle and this code the first time: ".format(name)) + ra.color(ra.link_code(ident), ra.C_OK), ""]
     return out
 
 

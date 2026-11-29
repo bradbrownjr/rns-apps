@@ -7,7 +7,7 @@ RepeaterBook's export API needs an approved app token. Put it in
 for 7 days, so one fetch serves every search and the page keeps working
 offline.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -18,7 +18,7 @@ import urllib.parse
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 TTL = 7 * 86400
 PER_PAGE = 8
 RADII = [10, 25, 50, 100]
@@ -112,8 +112,7 @@ def render():
     ]
     token = ra.config().get("repeaterbook_token")
     if not where:
-        out.append(ra.dim("Data from repeaterbook.com. Give a state for the whole state, or a"))
-        out.append(ra.dim("ZIP, grid square or callsign for repeaters near that spot."))
+        out.append(ra.dim("Data from repeaterbook.com. Enter a state to search the whole state, or a ZIP, grid square, or callsign to find nearby repeaters."))
         if not token:
             out += ["", ra.color("Sysop: set repeaterbook_token in config.json to enable searches.", ra.C_WARN)]
         return "\n".join(out + [ra.nav()])

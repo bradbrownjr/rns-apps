@@ -2,7 +2,7 @@
 """
 rns-apps home page: categorized app menu (port of bpq-apps apps.py).
 
-Version: 1.6
+Version: 1.10
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -13,17 +13,30 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.6"
+VERSION = "1.10"
 
 # Left-aligned and pre-indented: centering (`c) would center every line of the
 # block on its own and shear the art.
 LOGO = r"""
-     _
-    / \  _ __  _ __  ___
-   / _ \| '_ \| '_ \/ __|
-  / ___ \ |_) | |_) \__ \
- /_/   \_\ .__/| .__/|__/
-         |_|   |_|
+               ##  ####
+             ###########
+           #############
+           #############
+          ##############
+          ##############
+        ##################
+      ####################
+      ######################
+      #######################
+      #####################
+      #################
+      ###########
+      #########
+      #####
+       ##
+        #
+
+          MaineLAN Gateway
 """
 
 
@@ -54,12 +67,10 @@ def welcome(ident):
 
 def render():
     ident = ra.identity()
-    cfg = ra.config()
     out = [
         "`a`F{}".format(ra.C_HEAD),
         ra.literal(LOGO.strip("\n")),
         "`f",
-        "`c`!{}`!".format(ra.esc(cfg["node_name"])),
         "`a",
         "",
         welcome(ident),
@@ -70,11 +81,14 @@ def render():
         out.append("")
         out.append(ra.heading(category, 2))
         for app in apps:
-            pad = " " * max(1, 9 - len(app["name"]))
+            name, description = app["name"], app["description"]
+            if app.get("page") == "register" and ra.handle_for(ident):
+                name, description = "PROFILE", "Your profile"
+            pad = " " * max(1, 9 - len(name))
             if app.get("page"):
-                out.append("{}{}{}".format(ra.link(app["name"], app["page"]), pad, ra.esc(app["description"])))
+                out.append("{}{}{}".format(ra.link(name, app["page"]), pad, ra.esc(description)))
             else:
-                out.append(ra.dim("{}{}{}".format(app["name"], pad, app["description"])))
+                out.append(ra.dim("{}{}{}".format(name, pad, description)))
 
     if ra.is_sysop(ident):
         out += ["", "<", ra.divider(), ra.link("Sysop tools", "sysop")]

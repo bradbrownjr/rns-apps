@@ -8,7 +8,7 @@ and a simplified F2-layer model. Roughly 70-80% right; for serious planning
 use VOACAP. Locations: grid square, lat,lon, DMS, US state, country,
 callsign, ZIP or place name.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -22,7 +22,7 @@ import geo  # noqa: E402
 import ionosphere  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 SOLAR_TTL = 3600
 SOLAR_URL = "https://www.hamqsl.com/solarxml.php"
 DEFAULTS = {"ssn": 100, "sfi": 130, "kindex": 3, "aindex": 10}
@@ -62,8 +62,7 @@ def render():
            "To:", ra.input_field("to", 24, to),
            ra.submit("Predict", "predict", "from|to"), ""]
     if not to:
-        out += [ra.dim("Places: grid (FN43), lat,lon, state, country,"),
-                ra.dim("callsign, ZIP or town. Simplified model, ~70-80%."),
+        out += [ra.dim("Places: grid (FN43), lat,lon, state, country, callsign, ZIP or town. Simplified model, ~70-80%."),
                 ra.nav(("Band conditions", "hamqsl"))]
         return "\n".join(out)
     if not frm:

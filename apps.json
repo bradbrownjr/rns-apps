@@ -1,9 +1,36 @@
 {
   "categories": {
-    "Main": [
+    "Node": [
+      {
+        "name": "ABOUT",
+        "description": "About this node",
+        "page": "about"
+      },
+      {
+        "name": "REGISTER",
+        "description": "Create profile",
+        "page": "register"
+      },
+      {
+        "name": "FILES",
+        "description": "File downloads",
+        "page": "files"
+      },
+      {
+        "name": "SEARCH",
+        "description": "Boards and files",
+        "page": "search"
+      },
+      {
+        "name": "CALENDAR",
+        "description": "Events",
+        "page": "calendar"
+      }
+    ],
+    "Messaging": [
       {
         "name": "WALL",
-        "description": "Leave your mark!",
+        "description": "Leave a message",
         "page": "wall"
       },
       {
@@ -15,26 +42,6 @@
         "name": "MAIL",
         "description": "Private mail",
         "page": "mail"
-      },
-      {
-        "name": "FILES",
-        "description": "File downloads",
-        "page": "files"
-      },
-      {
-        "name": "SEARCH",
-        "description": "Search boards and files",
-        "page": "search"
-      },
-      {
-        "name": "ABOUT",
-        "description": "About this node",
-        "page": "about"
-      },
-      {
-        "name": "CALENDAR",
-        "description": "Event calendar",
-        "page": "calendar"
       },
       {
         "name": "FORMS",
@@ -61,14 +68,43 @@
     ],
     "Reference": [
       {
-        "name": "HAMQSL",
-        "description": "Band conditions",
-        "page": "hamqsl"
+        "name": "NEWS",
+        "description": "News feeds",
+        "page": "news"
+      },
+      {
+        "name": "WIKI",
+        "description": "Encyclopedia",
+        "page": "wiki"
       },
       {
         "name": "DICT",
         "description": "Dictionary",
         "page": "dict"
+      }
+    ],
+    "Browsers": [
+      {
+        "name": "NODES",
+        "description": "NomadNet sites",
+        "page": "nodes"
+      },
+      {
+        "name": "GOPHER",
+        "description": "Gopher holes",
+        "page": "gopher"
+      },
+      {
+        "name": "WWW",
+        "description": "Web pages",
+        "page": "www"
+      }
+    ],
+    "Radio": [
+      {
+        "name": "HAMQSL",
+        "description": "Band conditions",
+        "page": "hamqsl"
       },
       {
         "name": "QRZ",
@@ -79,39 +115,10 @@
         "name": "REPEATER",
         "description": "Repeater search",
         "page": "repeater"
-      }
-    ],
-    "Browsers": [
-      {
-        "name": "NODES",
-        "description": "Node directory",
-        "page": "nodes"
       },
-      {
-        "name": "NEWS",
-        "description": "News feeds",
-        "page": "news"
-      },
-      {
-        "name": "WIKI",
-        "description": "Wikipedia browser",
-        "page": "wiki"
-      },
-      {
-        "name": "GOPHER",
-        "description": "Gopher browser",
-        "page": "gopher"
-      },
-      {
-        "name": "WWW",
-        "description": "Text web browser",
-        "page": "www"
-      }
-    ],
-    "Tools": [
       {
         "name": "ANTENNA",
-        "description": "Antenna calculator",
+        "description": "Antenna tools",
         "page": "antenna"
       },
       {
@@ -121,8 +128,15 @@
       },
       {
         "name": "PREDICT",
-        "description": "QSO planning",
+        "description": "HF propagation",
         "page": "predict"
+      }
+    ],
+    "Games": [
+      {
+        "name": "BOTANY",
+        "description": "Grow a plant",
+        "page": "astro"
       }
     ]
   }

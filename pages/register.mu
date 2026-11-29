@@ -11,7 +11,7 @@ only. Apps that need a callsign ask for one when it is missing.
 Several devices can share one account: the account shows a three-word link
 code, and entering it on another identified device links that device.
 
-Version: 1.4
+Version: 1.5
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -23,35 +23,28 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.4"
+VERSION = "1.5"
 
 
 def not_identified():
     return "\n".join([
         ra.heading("Register"),
-        "This node doesn't know who you are yet. Your client has to",
-        "identify to it; a page can't do that for you.",
+        "Identify to this node before registering. Use the instructions for your client below.",
         "",
         ra.bold("MeshChat"),
-        "With this node open, tap the identify (fingerprint) icon in",
-        "the bar beside the node name, confirm, and the page reloads.",
-        "Do it each time you open the node.",
+        "With this node open, tap the identify (fingerprint) icon beside the node name and confirm. The page reloads. Do this each time you open the node.",
         "",
         ra.bold("MeshChatX"),
-        "With this node open, tap the fingerprint icon (Identify when",
-        "connecting) and confirm; it turns highlighted and stays on for",
-        "this node. Not available in private browsing.",
+        "With this node open, tap the fingerprint icon (Identify when connecting) and confirm. It stays on for this node. This option is not available in private browsing.",
         "",
         ra.bold("NomadNet"),
         "1. Ctrl+S on this page, Save (adds it to Known Nodes).",
         "2. Ctrl+L in the left pane to show Saved Nodes.",
         "3. Select this node, Ctrl+E for Node Info.",
         "4. Tick Identify when connecting, then Save.",
-        "5. Ctrl+W to disconnect, then open the node again",
-        "   (a plain reload stays anonymous).",
+        "5. Ctrl+W to disconnect, then open the node again. Reloading the page keeps you anonymous.",
         "",
         ra.dim("Identifying shares your public identity hash with this node."),
-        ra.dim("Nothing else is sent."),
         ra.nav(),
     ])
 
@@ -95,8 +88,7 @@ def link_form():
         "",
         ra.divider(),
         ra.heading("Already registered on another device?", 2),
-        "On that device open Register > Link another device, then",
-        "enter the three words here:",
+        "On that device, open Register > Link another device, then enter the three words here:",
         ra.input_field("code", 30),
         ra.submit("Link this device", "register", "code", action="link"),
     ]
@@ -181,8 +173,7 @@ def render():
         out += ["", ra.link("Remove my registration", "register", action="clear")]
     out += [
         "",
-        ra.dim("Only your handle is shown to others. Name, callsign and"),
-        ra.dim("location are visible to the sysop only. None is verified."),
+        ra.dim("Only your handle is shown to other visitors. Your name, callsign, and location are visible to the sysop and are not verified."),
     ]
     if rec.get("handle"):
         out += devices_section(ident, device, rec)

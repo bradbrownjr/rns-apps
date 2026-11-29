@@ -11,7 +11,7 @@ time and feeds the "Recently heard" list that new entries are added from.
 Authors can delete their own entries; sysops can delete any.
 Categories come from config.json "node_categories" (defaults below).
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 PAGE = "nodes"
 PER_PAGE = 10
 ADD_INTERVAL = 60          # seconds between new entries per identity
@@ -348,8 +348,7 @@ def add_view(conn, ident, note=()):
         "",
         ra.submit("Add to directory", PAGE, "addr|path|name|desc", v="add", a="save", c=ra.quote(cat)),
         "",
-        ra.dim("Tip: the address is the node's destination hash, e.g. from your"),
-        ra.dim("client's announce list. Blank name uses the announced name."),
+        ra.dim("The address is the node's destination hash, found in your client's announce list. Leave the name blank to use the announced name."),
     ]
     return "\n".join(out + [ra.nav(("Directory", PAGE))])
 

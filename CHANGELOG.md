@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+- **astro** 1.5: keep the artwork setting aligned and short enough for mobile screens.
+
+- **astro** 1.4: move the artwork setting below the game links.
+
+- **astro** 1.3: render original plant colors and let visitors choose black-and-white artwork for slower links.
+
+- **astro** 1.2: add Halloween artwork and Christmas cheer; gardeners can claim one bottle each December 20–31 UTC.
+
+- **astro** 1.1: add garden board, postcards and gifts, shop, badges, mutations, petal collecting, pond, rankings, fences, plant names, garden map, and MIDI songs.
+
+- Rename the Astrobotany menu entry to Botany.
+
+- **astro** 1.0: adapt Astrobotany plant care and its community garden for NomadNet; **index** 1.10 adds a Games section.
+
+- Rename the Gopher menu description to "Gopher holes".
+
+- **index** 1.9: shorten menu descriptions, move Radio last and Nodes to Browsers, and show Profile to registered visitors.
+
+- **index** 1.8: group the menu by node, messaging, radio, weather, reference, and browsers; add Register to the menu.
+
+- **about** 1.4 and **htmltext** 1.2: add space between paragraphs on the About page and in web pages.
+
+- **about** 1.3: describe MaineLAN Gateway, its Reticulum gateway and propagation node, and its apps.
+- **register** 1.5, **files**, **nodes**, **predict**, and **repeater** 1.1: let clients wrap instructions to fit their screens.
+
+- **index** 1.7: replace the APPS banner with a Maine silhouette and MaineLAN Gateway title.
+
 ## 2.3.1 - 2026-11-02
 
 - **register** 1.4: accurate NomadNet steps (save node with Ctrl+S, Saved

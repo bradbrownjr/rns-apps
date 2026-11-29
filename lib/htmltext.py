@@ -2,7 +2,7 @@
 HTML to plain text for rns-apps (stdlib only): feed descriptions and
 readable article text.
 
-Version: 1.1
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -11,7 +11,7 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
-VERSION = "1.1"
+VERSION = "1.2"
 
 SKIP = {"script", "style", "noscript", "nav", "footer", "aside", "header", "form", "svg", "iframe", "button", "figure"}
 BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "blockquote", "pre", "section", "article"}
@@ -120,6 +120,7 @@ class _Micron(HTMLParser):
         self.base, self.link_fn, self.esc = base, link_fn, esc
         self.lines, self.cur, self.skip = [], [], 0
         self.href, self.label, self.heading, self.in_pre = None, [], 0, False
+        self.list_depth = 0
 
     def flush(self):
         text = "".join(self.cur)
@@ -135,7 +136,10 @@ class _Micron(HTMLParser):
         if self.skip:
             return
         if tag in ("p", "div", "br", "li", "tr", "ul", "ol", "blockquote", "table", "section", "article", "hr"):
-            self.flush()
+            if not (tag == "p" and self.list_depth and "".join(self.cur).strip() == "*"):
+                self.flush()
+            if tag in ("ul", "ol"):
+                self.list_depth += 1
             if tag == "li":
                 self.cur.append("* ")
             if tag == "hr":
@@ -159,6 +163,10 @@ class _Micron(HTMLParser):
             return
         if tag in ("p", "div", "li", "tr", "blockquote", "table", "ul", "ol", "section", "article"):
             self.flush()
+            if tag == "p" and not self.list_depth and self.lines and self.lines[-1]:
+                self.lines.append("")
+            if tag in ("ul", "ol"):
+                self.list_depth = max(self.list_depth - 1, 0)
         elif tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
             self.flush()
             self.heading = 0
@@ -195,4 +203,6 @@ def to_micron(markup, base_url, link_fn, esc, max_lines=2000):
         else:
             lines.append(line)
             blank = False
+    while lines and not lines[-1].strip():
+        lines.pop()
     return lines[:max_lines]

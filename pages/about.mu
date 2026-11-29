@@ -2,7 +2,7 @@
 """
 About this node.
 
-Version: 1.2
+Version: 1.4
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.2"
+VERSION = "1.4"
 
 
 def uptime():
@@ -38,17 +38,16 @@ def render():
     ident = ra.identity()
     out = [
         ra.heading("About {}".format(cfg["node_name"])),
-        "rns-apps is a BBS-style collection of amateur radio and emergency",
-        "communications apps served over Reticulum. It is a sister project to",
-        "bpq-apps, which serves the same apps to packet radio users over BPQ.",
+        "MaineLAN Gateway connects people to Reticulum and to information from other networks and services.",
+        "",
+        "We run a Reticulum gateway and a propagation node for the community. The gateway connects Reticulum users, and the propagation node stores messages for later delivery.",
+        "",
+        "Our apps provide message boards, mail, weather, radio tools, and access to services including the web, Gopher, and Wikipedia.",
         "",
         ra.heading("Features", 2),
-        "* Offline-first: data is cached on the node and served even when",
-        "  the internet is down.",
-        "* Identity instead of login: identify to this node and pick a handle.",
-        "  Name, callsign and location are optional.",
-        "* Small pages for slow links: LoRa, packet and other low-bandwidth",
-        "  Reticulum interfaces.",
+        "* Some information is cached and remains available when the internet is down.",
+        "* Identify to this node and pick a handle. Your name, callsign, and location are optional.",
+        "* Pages are kept small for LoRa, packet, and other low-bandwidth links.",
         "",
         ra.heading("Node", 2),
         "{} {}".format(ra.dim("Version:"), ra.VERSION),
