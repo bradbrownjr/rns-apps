@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **backup** 1.1: snapshot the LoRD database consistently, including committed WAL data.
+
 - **lord** 1.0: link the separately installed LoRD game from the Games menu.
 
 - **astro** 1.5: keep the artwork setting aligned and short enough for mobile screens.
