@@ -1,5 +1,6 @@
 """Verify the BBS backup restores committed LoRD data from an active WAL."""
 import importlib.util
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import tarfile
@@ -48,7 +49,7 @@ class BackupTests(unittest.TestCase):
                     self.assertIn('files/example.txt', names)
                     restored = root / 'restored.db'
                     restored.write_bytes(tar.extractfile(backup_module.LORD_DB).read())
-                with sqlite3.connect(restored) as copy:
+                with closing(sqlite3.connect(restored)) as copy:
                     self.assertEqual(copy.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
                     self.assertEqual(copy.execute('SELECT name, gold FROM player').fetchone(), ('Knight', 405))
             finally:
