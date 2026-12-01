@@ -8,7 +8,7 @@ and a simplified F2-layer model. Roughly 70-80% right; for serious planning
 use VOACAP. Locations: grid square, lat,lon, DMS, US state, country,
 callsign, ZIP or place name.
 
-Version: 1.1
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -22,7 +22,7 @@ import geo  # noqa: E402
 import ionosphere  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.1"
+VERSION = "1.2"
 SOLAR_TTL = 3600
 SOLAR_URL = "https://www.hamqsl.com/solarxml.php"
 DEFAULTS = {"ssn": 100, "sfi": 130, "kindex": 3, "aindex": 10}
@@ -84,16 +84,19 @@ def render():
 
     dist = geo.great_circle_distance(lat1, lon1, lat2, lon2)
     brg = geo.bearing(lat1, lon1, lat2, lon2)
-    mid_lat, _ = geo.midpoint(lat1, lon1, lat2, lon2)
+    mid_lat, mid_lon = geo.midpoint(lat1, lon1, lat2, lon2)
     now = datetime.now(timezone.utc)
     shift = ra.int_var("h", 0)
     when = now.replace(minute=0) if shift == 0 else now.replace(minute=0).replace(hour=(now.hour + shift) % 24)
-    preds = ionosphere.predict_bands(dist, mid_lat, solar["ssn"], solar["kindex"], when.hour, now.month)
+    preds = ionosphere.predict_bands(dist, mid_lat, solar["ssn"], solar["kindex"], when.hour, now.month,
+                                  lon_mid=mid_lon)
     context, warnings = ionosphere.get_solar_context(solar["ssn"], solar["sfi"], solar["kindex"], solar["aindex"])
 
     out += [ra.bold("{} to {}".format(from_label, to_label)),
             "{} mi ({}), bearing {}".format(int(dist * 0.621371), geo.format_distance(dist), geo.format_bearing(brg)),
-            ra.dim("At {:02d}:00 UTC{}".format(when.hour, " (now)" if shift == 0 else "")),
+            ra.dim("At {:02d}:00 UTC{}; midpoint local solar time about {:02d}:00".format(
+                when.hour, " (now)" if shift == 0 else "",
+                int(ionosphere.local_solar_hour(when.hour, mid_lon)))),
             ""]
     out += ra.paragraphs(context)
     for w in warnings:
