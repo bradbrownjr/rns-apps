@@ -5,20 +5,21 @@ Gopher browser (port of bpq-apps gopher.py).
 Browse gopherspace from Reticulum: menus become links, text files are paged,
 search items get a query box. Only public hosts are reachable (private,
 loopback and link-local addresses are refused so the node can't be used to
-probe its own network). Responses are cached for 30 minutes and capped at
-100 KB.
+probe its own network), only on gopher ports (70 and 7070 unless the sysop
+adds more), and selectors can't hold line breaks, so the page can't be used
+to send arbitrary lines to other services. Responses are cached for 30
+minutes and capped at 100 KB.
 
-Optional config.json keys: "gopher_home" (default gopher.floodgap.com) and
-"gopher_bookmarks" ([{"name": ..., "url": ...}]).
+Optional config.json keys: "gopher_home" (default gopher.floodgap.com),
+"gopher_bookmarks" ([{"name": ..., "url": ...}]) and "gopher_ports" (extra
+ports to allow, e.g. [7071]).
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
-import ipaddress
 import os
 import re
-import socket
 import sys
 import time
 import urllib.parse
@@ -26,7 +27,7 @@ import urllib.parse
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 TTL = 1800
 MAX_BYTES = 100 * 1024
 TIMEOUT = 12
@@ -39,6 +40,25 @@ DEFAULT_BOOKMARKS = [
     {"name": "Bitreich", "url": "gopher://bitreich.org"},
 ]
 HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
+# Gopher is "send one line, read until close", which is also enough to talk
+# to SMTP, Redis and other line-based services. Port 70 is gopher's assigned
+# port (RFC 1436 section 2); 7070 is a common alternate. Anything else must be
+# listed by the sysop in "gopher_ports".
+PORTS = frozenset({70, 7070})
+BAD_CHARS = re.compile(r"[\r\n\t\x00]")
+
+
+def allowed_ports():
+    extra = ra.config().get("gopher_ports", [])
+    return PORTS | {p for p in extra if isinstance(p, int) and 0 < p < 65536}
+
+
+def check_selector(selector):
+    """RFC 1436 selectors are one line with no tab. CR, LF, tab or NUL would
+    let a visitor append their own lines to the request."""
+    if BAD_CHARS.search(selector):
+        raise ValueError("That gopher selector has characters that aren't allowed.")
+    return selector
 
 
 def parse_url(text):
@@ -47,31 +67,35 @@ def parse_url(text):
     text = re.sub(r"^gopher://", "", text, flags=re.I)
     hostport, _, rest = text.partition("/")
     host, _, port = hostport.partition(":")
-    if not HOST_RE.match(host) or (port and not port.isdigit()):
+    if not HOST_RE.match(host) or (port and not (port.isdigit() and len(port) <= 5)):
         raise ValueError("That doesn't look like a gopher address (try gopher.floodgap.com).")
     gtype = rest[:1] or "1"
-    selector = urllib.parse.unquote(rest[1:]) if rest else ""
-    return host.lower(), int(port or 70), gtype, selector
+    if BAD_CHARS.search(gtype):
+        raise ValueError("That doesn't look like a gopher address (try gopher.floodgap.com).")
+    selector = check_selector(urllib.parse.unquote(rest[1:]) if rest else "")
+    port = int(port or 70)
+    if port not in allowed_ports():
+        raise ValueError("Gopher port {} isn't allowed here.".format(port))
+    return host.lower(), port, gtype, selector
 
 
-def public_address(host):
-    """First public IP for host, or raises PermissionError."""
-    infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if ip.is_global:
-            return str(ip), info[0]
-    raise PermissionError("That host isn't on the public internet.")
+def clean_query(query):
+    """Search words go after a tab on the request line: no tab or line breaks."""
+    if query is None:
+        return None
+    return " ".join(BAD_CHARS.sub(" ", query).split()) or None
 
 
 def fetch(host, port, selector, query=None):
-    ip, family = public_address(host)
+    if port not in allowed_ports():
+        raise PermissionError("Gopher port {} isn't allowed here.".format(port))
+    check_selector(selector)
+    addresses = ra.resolve_public(host, port)
+    query = clean_query(query)
     request = selector + ("\t" + query if query is not None else "") + "\r\n"
-    sock = socket.socket(family, socket.SOCK_STREAM)
-    sock.settimeout(TIMEOUT)
     deadline = time.time() + TIMEOUT * 2
+    sock = ra.connect_pinned(addresses, port, TIMEOUT)
     try:
-        sock.connect((ip, port))
         sock.sendall(request.encode("utf-8", "replace"))
         chunks, size = [], 0
         while size < MAX_BYTES and time.time() < deadline:
@@ -136,23 +160,26 @@ def render():
     except ValueError as e:
         return "\n".join(out + [ra.color(str(e), ra.C_WARN), ra.nav()])
 
-    query = ra.field("q") or None
+    # The query arrives as a form field on the first search, then as a link
+    # variable on later pages of the results.
+    query = clean_query(ra.field("q") or ra.unquote(ra.var("q")) or None)
+    qvar = {"q": ra.quote(query)} if query else {}
     if gtype == "7" and query is None:
         out += [ra.bold(host), "Search: {}".format(ra.input_field("q", 24, "")),
                 ra.submit("Search", "gopher", "q", g=urllib.parse.quote(addr(host, port, "7", selector), safe="/:"))]
         return "\n".join(out + [ra.nav(("Gopher home", "gopher"))])
     if gtype not in ("0", "1", "7"):
-        out += ["This item is a type '{}' file (binary, image or web page) which can't be shown here.".format(gtype),
+        out += [ra.esc("This item is a type '{}' file (binary, image or web page) which can't be shown here.".format(gtype)),
                 ra.dim(addr(host, port, gtype, selector))]
         return "\n".join(out + [ra.nav(("Gopher home", "gopher"))])
 
     key = "gopher_{}_{}_{}_{}".format(host, port, selector, query or "")
     try:
-        public_address(host)
-    except PermissionError as e:
+        ra.resolve_public(host, port)
+    except ra.BlockedAddress as e:
         return "\n".join(out + [ra.color(str(e), ra.C_WARN), ra.nav(("Gopher home", "gopher"))])
-    except OSError:
-        return "\n".join(out + [ra.color("Can't resolve {}.".format(host), ra.C_WARN), ra.nav(("Gopher home", "gopher"))])
+    except ra.FetchError:
+        pass  # can't resolve now (offline?): a cached copy may still be served below
     body, ts, stale = ra.cached(key, TTL, lambda: fetch(host, port, selector, query))
     if body is None:
         return "\n".join(out + [ra.color("Couldn't reach {} (and nothing is cached).".format(host), ra.C_WARN),
@@ -170,9 +197,9 @@ def render():
         end = o + len(piece)
         pager = []
         if o > 0:
-            pager.append(ra.link("< Back", "gopher", g=here, o=max(o - CHUNK, 0)))
+            pager.append(ra.link("< Back", "gopher", g=here, o=max(o - CHUNK, 0), **qvar))
         if end < len(body):
-            pager.append(ra.link("More >", "gopher", g=here, o=end))
+            pager.append(ra.link("More >", "gopher", g=here, o=end, **qvar))
         if pager:
             out += ["", "  ".join(pager)]
         return "\n".join(out + [ra.nav(("Gopher home", "gopher"))])
@@ -196,9 +223,9 @@ def render():
     out += ["", ra.dim("Page {} of {}".format(page, pages))]
     pager = []
     if page > 1:
-        pager.append(ra.link("< Prev", "gopher", g=here, p=page - 1))
+        pager.append(ra.link("< Prev", "gopher", g=here, p=page - 1, **qvar))
     if page < pages:
-        pager.append(ra.link("Next >", "gopher", g=here, p=page + 1))
+        pager.append(ra.link("Next >", "gopher", g=here, p=page + 1, **qvar))
     pager.append(ra.link("Gopher home", "gopher"))
     return "\n".join(out + [ra.nav(*pager)])
 

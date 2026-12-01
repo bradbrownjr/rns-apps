@@ -3,7 +3,7 @@
 Dictionary (port of bpq-apps dict.py), speaking the DICT protocol (RFC 2229)
 to dict.org directly so the container needs no dict client.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 HOST, PORT = "dict.org", 2628
 TTL = 7 * 86400
 MAX_DEFS = 3
@@ -28,8 +28,27 @@ def _command(sock_file, line):
     sock_file.flush()
 
 
+class DictError(Exception):
+    """The server answered with a status this page can't treat as a result."""
+
+
 def _read_status(sock_file):
     return sock_file.readline().rstrip("\r\n")
+
+
+def _expect(sock_file, *codes):
+    """
+    Read a status line and return it if its code is one of codes, else raise
+    DictError. Per RFC 2229 section 2.4.1, 4yz replies are transient and 5yz
+    permanent failures; the banner can be 420 (temporarily unavailable), 421
+    (shutting down) or 530 (access denied) instead of 220 (section 3.1). A
+    raised error is not cached by ra.cached, so a server hiccup is never
+    remembered as "no definition".
+    """
+    line = _read_status(sock_file)
+    if line[:3] not in codes:
+        raise DictError("dict server said: {!r}".format(line[:80] or "(connection closed)"))
+    return line
 
 
 def _read_text(sock_file):
@@ -51,26 +70,27 @@ def lookup(word):
     sock.settimeout(10)
     f = sock.makefile("rw", encoding="utf-8", errors="replace", newline="")
     try:
-        _read_status(f)
+        _expect(f, "220")                    # banner (3.1)
         _command(f, "CLIENT rns-apps")
-        _read_status(f)
+        _expect(f, "250")                    # CLIENT's only reply (3.6.2)
         _command(f, 'DEFINE * "{}"'.format(word))
-        status = _read_status(f)
+        status = _expect(f, "150", "552")    # found / no match (3.2.2)
         defs, similar = [], []
         if status.startswith("150"):
             count = int(status.split()[1])
             for _ in range(count):
-                head = _read_status(f)  # 151 "word" db "description"
+                head = _expect(f, "151")     # 151 "word" db "description"
                 m = re.match(r'151 "[^"]*" (\S+) "(.*)"', head)
                 defs.append((m.group(1) if m else "?", m.group(2) if m else "dictionary", _read_text(f)))
-            _read_status(f)  # 250 ok
+            _expect(f, "250")
         else:
             _command(f, 'MATCH * lev "{}"'.format(word))
-            if _read_status(f).startswith("152"):
+            if _expect(f, "152", "552").startswith("152"):   # matches / none (3.3.2)
                 for line in _read_text(f).split("\n"):
                     m = re.match(r'\S+ "(.*)"', line)
                     if m and m.group(1).lower() not in [s.lower() for s in similar]:
                         similar.append(m.group(1))
+                _expect(f, "250")
         _command(f, "QUIT")
         # One entry per dictionary, WordNet and GCIDE first.
         order = {"wn": 0, "gcide": 1}

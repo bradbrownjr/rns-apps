@@ -4,30 +4,28 @@ Text web browser (port of bpq-apps www.py): fetch a page, strip it to text,
 and make its links followable. Type a URL, or words to search FrogFind (a
 text-friendly search engine).
 
-Only public http(s) hosts are fetched (private, loopback and link-local
-addresses are refused, including via redirects), responses are capped at
+Only public http(s) hosts are fetched, through ra.safe_get: private,
+loopback and link-local addresses are refused at every redirect, and the
+connection goes to the address that was checked. Responses are capped at
 500 KB and cached for 30 minutes. gopher:// links open in the GOPHER page.
 
 Optional config.json key "www_bookmarks": [{"name": ..., "url": ...}].
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
-import ipaddress
+import codecs
 import os
 import re
-import socket
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import htmltext  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 TTL = 1800
 MAX_BYTES = 500 * 1024
 TIMEOUT = 12
@@ -41,37 +39,40 @@ BOOKMARKS = [
 ]
 
 
-def check_public(url):
-    """Raise PermissionError unless url is http(s) to a public host."""
+def check_url(url):
+    """Fail fast with a visitor-friendly ra.FetchError before fetching: bad
+    scheme or port, or a host that isn't public. safe_get repeats these
+    checks for every hop and connects to the address it checked."""
     parts = urllib.parse.urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise PermissionError("Only http and https addresses work here.")
-    if parts.port not in (None, 80, 443, 8080, 8443):
-        raise PermissionError("That port isn't allowed.")
-    for info in socket.getaddrinfo(parts.hostname, None, type=socket.SOCK_STREAM):
-        if not ipaddress.ip_address(info[4][0]).is_global:
-            raise PermissionError("That host isn't on the public internet.")
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ra.BlockedAddress("Only http and https addresses work here.")
+    try:
+        port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+    except ValueError:
+        raise ra.BlockedAddress("That address has a bad port number.") from None
+    if port not in ra.SAFE_PORTS:
+        raise ra.BlockedAddress("That port isn't allowed.")
+    ra.resolve_public(parts.hostname, port)
 
 
-class SafeRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        check_public(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+def decode(raw, ctype):
+    charset = re.search(r"charset=\"?([\w.:-]+)", ctype)
+    name = charset.group(1) if charset else "utf-8"
+    try:
+        codecs.lookup(name)
+    except LookupError:
+        name = "utf-8"
+    return raw.decode(name, "replace")
 
 
 def fetch(url):
-    check_public(url)
-    opener = urllib.request.build_opener(SafeRedirect)
-    req = urllib.request.Request(url, headers={"User-Agent": ra.USER_AGENT, "Accept": "text/html,text/plain;q=0.9"})
-    with opener.open(req, timeout=TIMEOUT) as resp:
-        ctype = resp.headers.get("Content-Type", "")
-        raw = resp.read(MAX_BYTES)
-        final = resp.geturl()
+    resp = ra.safe_get(url, timeout=TIMEOUT, max_bytes=MAX_BYTES, truncate=True,
+                       headers={"Accept": "text/html,text/plain;q=0.9"})
+    ctype = resp.headers.get("Content-Type", "")
     if "html" not in ctype and "text" not in ctype and ctype:
-        return {"url": final, "kind": "other", "type": ctype, "body": ""}
-    charset = re.search(r"charset=([\w-]+)", ctype)
-    body = raw.decode(charset.group(1) if charset else "utf-8", "replace")
-    return {"url": final, "kind": "text" if "html" not in ctype else "html", "type": ctype, "body": body}
+        return {"url": resp.url, "kind": "other", "type": ctype, "body": ""}
+    body = decode(resp.body, ctype)
+    return {"url": resp.url, "kind": "text" if "html" not in ctype else "html", "type": ctype, "body": body}
 
 
 def enc(url):
@@ -79,7 +80,9 @@ def enc(url):
 
 
 def clean(value):
-    return value.replace("|", " ").replace("`", " ").replace("=", " ").strip()
+    """Tidy a typed address. '=' must survive (query strings); links carry
+    the URL percent-encoded by enc(), so it can't break a link variable."""
+    return value.replace("|", " ").replace("`", " ").strip()
 
 
 def link_fn(label, url):
@@ -113,24 +116,27 @@ def render():
         return "\n".join(out + [ra.nav()])
 
     try:
-        check_public(target)
-    except PermissionError as e:
+        check_url(target)
+    except ra.BlockedAddress as e:
         return "\n".join(out + [ra.color(str(e), ra.C_WARN), ra.nav(("Web home", "www"))])
-    except OSError:
-        return "\n".join(out + [ra.color("Can't resolve that address.", ra.C_WARN), ra.nav(("Web home", "www"))])
+    except ra.FetchError:
+        pass  # can't resolve now (offline?): a cached copy may still be served below
 
-    page, ts, stale = ra.cached("www_" + target, TTL, lambda: fetch(target))
-    if page is None and target.startswith("https://frogfind.com/?q="):
+    res = ra.cached("www_" + target, TTL, lambda: fetch(target))
+    if res.data is None and target.startswith("https://frogfind.com/?q="):
         # FrogFind is often down; DuckDuckGo's lite page is also plain text.
         target = "https://lite.duckduckgo.com/lite/?q=" + target.split("?q=", 1)[1]
-        page, ts, stale = ra.cached("www_" + target, TTL, lambda: fetch(target))
+        res = ra.cached("www_" + target, TTL, lambda: fetch(target))
+    page, ts, stale = res
     if page is None:
-        return "\n".join(out + [ra.color("Couldn't load that page (and nothing is cached).", ra.C_WARN),
+        why = " ({})".format(str(res.error).rstrip(".")) if isinstance(res.error, ra.FetchError) else ""
+        return "\n".join(out + [ra.color("Couldn't load that page{} and nothing is cached.".format(why), ra.C_WARN),
                                 ra.dim(urllib.parse.urlsplit(target).netloc), ra.nav(("Web home", "www"))])
     host = urllib.parse.urlsplit(page["url"]).netloc
     out += [ra.bold(host), ra.freshness(ts, stale), ""]
     if page["kind"] == "other":
-        out += ["That address is a {} file, which can't be shown here.".format(page["type"] or "binary"), ra.dim(page["url"][:120])]
+        out += [ra.esc("That address is a {} file, which can't be shown here.".format(page["type"][:60] or "binary")),
+                ra.dim(page["url"][:120])]
         return "\n".join(out + [ra.nav(("Web home", "www"))])
     if page["kind"] == "text":
         lines = ra.paragraphs(page["body"])
