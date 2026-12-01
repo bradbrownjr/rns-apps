@@ -7,7 +7,7 @@ conditions, the forecast, hourly outlook, alerts, the Area Forecast
 Discussion, or the Hazardous Weather Outlook (SKYWARN status). Every report
 is cached and served stale, clearly marked, when the NWS is unreachable.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -19,7 +19,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 NWS = "https://api.weather.gov"
 
 REPORTS = [
@@ -182,7 +182,10 @@ def render():
 
     try:
         point = ra.nws_point(lat, lon)
+    except ra.FetchError as e:
+        return "\n".join(out + [ra.color("{} Try again later.".format(e), ra.C_WARN), ra.nav()])
     except Exception:
+        ra.log_error("wx point {}".format(ll))
         point = {}
     if not point.get("forecast"):
         out.append(ra.color("The NWS has no data for that spot (US locations only).", ra.C_WARN))

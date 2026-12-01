@@ -3,23 +3,27 @@
 Repeater directory (port of bpq-apps repeater.py), from RepeaterBook.
 
 RepeaterBook's export API needs an approved app token. Put it in
-/data/apps/config.json as "repeaterbook_token". Each state's list is cached
+/data/apps/config.json as "repeaterbook_token", and a contact email as
+"contact" (RepeaterBook asks for one in the User-Agent). Each state's list is cached
 for 7 days, so one fetch serves every search and the page keeps working
 offline.
 
-Version: 1.1
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
+import json
 import os
 import sys
+import time
 import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.1"
+VERSION = "1.2"
 TTL = 7 * 86400
+BACKOFF = 3600
 PER_PAGE = 8
 RADII = [10, 25, 50, 100]
 API = "https://www.repeaterbook.com/api/export.php?country=United%20States&state="
@@ -56,9 +60,36 @@ def num(value):
         return None
 
 
-def fetch_state(state_name, token):
-    data = ra.http_json(API + urllib.parse.quote(state_name), timeout=20,
-                        headers={"X-RB-App-Token": token})
+def user_agent(cfg):
+    """RepeaterBook wants an app identifier and a contact email in the
+    User-Agent (repeaterbook.com/wiki/doku.php?id=api, "User-Agent
+    Requirements"). The contact comes from config.json "contact" so no
+    personal address lives in the code."""
+    contact = " ".join(str(cfg.get("contact", "")).split())
+    contact = "".join(ch for ch in contact if 32 <= ord(ch) < 127 and ch not in "()")[:100]
+    base = "rns-apps/{} (+https://github.com/bradbrownjr/rns-apps".format(VERSION)
+    return base + ("; {})".format(contact) if contact else ")")
+
+
+def fetch_state(state_name, token, cfg=None):
+    # RepeaterBook: "Disable automatic redirects for authenticated API
+    # requests" and "Treat a 3xx response as a stop condition" (API wiki,
+    # "Redirect Safety for Authenticated Requests"). max_redirects=0 makes a
+    # 3xx an error, so the token is never sent anywhere else. The same page
+    # says "Clients must back off immediately on 429 responses", so a 429
+    # pauses fetches for BACKOFF seconds.
+    _, paused = ra.cache_peek("rb_backoff")
+    if paused and time.time() - paused < BACKOFF:
+        raise RuntimeError("RepeaterBook asked us to slow down; waiting before trying again")
+    try:
+        resp = ra.safe_get(API + urllib.parse.quote(state_name), timeout=20, max_redirects=0,
+                           max_bytes=32 * 1024 * 1024, deadline=60,
+                           headers={"X-RB-App-Token": token, "User-Agent": user_agent(cfg or {})})
+    except ra.HTTPStatusError as e:
+        if e.status == 429:
+            ra.cache_put("rb_backoff", True)
+        raise
+    data = json.loads(resp.body.decode("utf-8", "replace"))
     if isinstance(data, dict):
         if data.get("ok") is False or "error_code" in data:
             raise RuntimeError(data.get("message", "RepeaterBook error"))
@@ -110,7 +141,8 @@ def render():
         ra.submit("Search", "repeater", "where"),
         "",
     ]
-    token = ra.config().get("repeaterbook_token")
+    cfg = ra.config()
+    token = cfg.get("repeaterbook_token")
     if not where:
         out.append(ra.dim("Data from repeaterbook.com. Enter a state to search the whole state, or a ZIP, grid square, or callsign to find nearby repeaters."))
         if not token:
@@ -129,7 +161,7 @@ def render():
         data, ts = ra.cache_peek("rb_" + abbr)
         stale = True
     else:
-        data, ts, stale = ra.cached("rb_" + abbr, TTL, lambda: fetch_state(STATES[abbr], token))
+        data, ts, stale = ra.cached("rb_" + abbr, TTL, lambda: fetch_state(STATES[abbr], token, cfg))
     if not data:
         out.append(ra.color("Repeater data for {} isn't available right now.".format(STATES[abbr]), ra.C_WARN))
         if not token:

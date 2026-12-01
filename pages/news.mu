@@ -5,8 +5,11 @@ category, summaries, and an optional readable full article.
 
 Feeds live in feeds.json (category -> [{name, url}]). Each feed is cached for
 30 minutes and served stale, clearly marked, when it can't be fetched.
+Feeds are read up to 3 MB and parsed incrementally, so a feed cut short
+still shows the items before the cut. Article links come from the feed, so
+they are fetched with ra.safe_get (public hosts only).
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -20,13 +23,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import htmltext  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 TTL = 1800
 ARTICLE_TTL = 6 * 3600
 PER_PAGE = 8
 CHUNK = 2200
 MAX_ITEMS = 40
-MAX_BYTES = 600_000
+# Feeds with full article bodies run to several hundred KB (AMSAT ~526 KB,
+# AP ~405 KB in 2026). 3 MB leaves room; anything past it is cut and the
+# incremental parser keeps the items it already finished.
+MAX_BYTES = 3 * 1024 * 1024
+ARTICLE_BYTES = 1024 * 1024
 
 
 def feed_list():
@@ -64,35 +71,72 @@ def parse_date(text):
 
 
 def parse_feed(raw):
-    root = ET.fromstring(raw)
-    items = []
-    for el in root.iter():
-        if local(el.tag) not in ("item", "entry"):
-            continue
-        link = child_text(el, "link")
-        if not link:
-            for c in el:
-                if local(c.tag) == "link" and c.get("href"):
-                    link = c.get("href")
-                    break
-        body = child_text(el, "encoded", "content", "description", "summary")
-        items.append({
-            "title": htmltext.strip_tags(child_text(el, "title")) or "(untitled)",
-            "link": link,
-            "ts": parse_date(child_text(el, "pubDate", "updated", "published", "date")),
-            "summary": htmltext.strip_tags(body),
-        })
-        if len(items) >= MAX_ITEMS:
-            break
+    """
+    Items from RSS or Atom bytes. Uses XMLPullParser so a document cut off
+    mid-element (size cap, dropped connection) still yields every item that
+    closed before the cut
+    (https://docs.python.org/3/library/xml.etree.elementtree.html#xml.etree.ElementTree.XMLPullParser).
+    Raises ET.ParseError only when no item at all could be read.
+    """
+    parser = ET.XMLPullParser(events=("end",))
+    items, error, root_tag = [], None, None
+    try:
+        # feed() queues a syntax error behind the events parsed before it;
+        # read_events() raises it when it gets there, and close() raises one
+        # for a document that just stops.
+        parser.feed(raw)
+        for _, el in parser.read_events():
+            root_tag = local(el.tag)
+            if root_tag in ("item", "entry"):
+                items.append(item_of(el))
+                if len(items) >= MAX_ITEMS:
+                    return items
+        parser.close()
+    except ET.ParseError as e:
+        error = e
+    if not items and (error or root_tag not in ("rss", "feed", "RDF")):
+        raise error or ET.ParseError("not an RSS or Atom feed")
     return items
 
 
+def item_of(el):
+    link = child_text(el, "link")
+    if not link:
+        for c in el:
+            if local(c.tag) == "link" and c.get("href"):
+                link = c.get("href")
+                break
+    body = child_text(el, "encoded", "content", "description", "summary")
+    return {
+        "title": htmltext.strip_tags(child_text(el, "title")) or "(untitled)",
+        "link": link,
+        "ts": parse_date(child_text(el, "pubDate", "updated", "published", "date")),
+        "summary": htmltext.strip_tags(body),
+    }
+
+
 def fetch_feed(url):
-    return parse_feed(ra.http_get(url, timeout=12)[:MAX_BYTES])
+    return parse_feed(ra.http_get(url, timeout=12, max_bytes=MAX_BYTES, truncate=True))
 
 
 def fetch_article(url):
-    return htmltext.article_text(ra.http_get(url, timeout=12)[:MAX_BYTES * 2].decode("utf-8", "replace"))
+    """Article links come from remote feeds, so they go through safe_get."""
+    resp = ra.safe_get(url, timeout=12, max_bytes=ARTICLE_BYTES, truncate=True)
+    return htmltext.article_text(resp.body.decode("utf-8", "replace"))
+
+
+def chunk(text, o, size=CHUNK):
+    """(piece, end) for text from offset o: at most size characters, cut at
+    a line break or space when more follows. end is where the next page
+    starts, so nothing between pages is dropped."""
+    piece = text[o:o + size]
+    if o + size < len(text):
+        cut = piece.rfind("\n", len(piece) // 2)
+        if cut <= 0:
+            cut = piece.rfind(" ")
+        if cut > 0:
+            piece = piece[:cut + 1]
+    return piece, o + len(piece)
 
 
 def when(ts):
@@ -137,7 +181,7 @@ def render():
     if not 0 <= idx < len(feeds):
         return "\n".join(menu())
     feed, c = feeds[idx], ra.var("c")
-    items, ts, stale = ra.cached("news_{}".format(idx), TTL, lambda: fetch_feed(feed["url"]))
+    items, ts, stale = ra.cached("news_" + feed["url"], TTL, lambda: fetch_feed(feed["url"]))
     back = ra.link("Headlines", "news", f=idx, c=c)
     out = [ra.heading(feed["name"]), ra.freshness(ts, stale), ""]
     if not items:
@@ -152,16 +196,19 @@ def render():
         o = ra.int_var("o", 0)
         out = [ra.heading(it["title"]), ra.dim(when(it["ts"]))]
         if ra.var("full"):
-            text, ats, astale = ra.cached("article_{}_{}".format(idx, n), ARTICLE_TTL, lambda: fetch_article(it["link"]))
+            # Keyed on the link: item numbers shift as the feed updates.
+            text, ats, astale = ra.cached("article_" + (it["link"] or ""), ARTICLE_TTL,
+                                          lambda: fetch_article(it["link"]))
             if not text:
                 out += ["", ra.color("Couldn't load the full article.", ra.C_WARN)] + ra.paragraphs(it["summary"][:CHUNK])
             else:
-                out += [""] + ra.paragraphs(text[o:o + CHUNK].rsplit(" ", 1)[0] if o + CHUNK < len(text) else text[o:])
+                piece, end = chunk(text, max(o, 0))
+                out += [""] + ra.paragraphs(piece.rstrip())
                 nav = []
                 if o > 0:
                     nav.append(ra.link("< Back", "news", f=idx, i=n, c=c, full=1, o=max(o - CHUNK, 0)))
-                if o + CHUNK < len(text):
-                    nav.append(ra.link("More >", "news", f=idx, i=n, c=c, full=1, o=o + CHUNK))
+                if end < len(text):
+                    nav.append(ra.link("More >", "news", f=idx, i=n, c=c, full=1, o=end))
                 out += [""] + nav
         else:
             out += [""] + ra.paragraphs(it["summary"][:CHUNK] or "(no summary in this feed)")
