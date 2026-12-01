@@ -77,6 +77,12 @@ use `ra.device_identity()` only when the physical device matters.
 
 - **ALWAYS** commit completed work. Stage only files belonging to the task;
   preserve unrelated working-tree changes.
+- **ALWAYS** record files copied from bpq-apps (or another sibling repo) in
+  `PROVENANCE.md` in the same change. When fixing a bug in a copied or
+  ported file, check the bpq-apps counterpart and send the same fix there
+  as a pull request (bpq-apps nodes self-update from `main`, so never push
+  to its `main` directly). bpq-apps must stay Python 3.5 compatible and
+  7-bit ASCII.
 
 ### Output
 - **ALWAYS** escape untrusted text with `ra.esc()` (backtick and backslash are
