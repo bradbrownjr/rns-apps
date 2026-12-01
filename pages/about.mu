@@ -2,7 +2,7 @@
 """
 About this node.
 
-Version: 1.4
+Version: 1.5
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.4"
+VERSION = "1.5"
 
 
 def uptime():
@@ -56,13 +56,15 @@ def render():
         "{} {}".format(ra.dim("You:"), ra.display_name(ident)),
         "",
         ra.heading("Source", 2),
-        "https://github.com/bradbrownjr/rns-apps",
-        "https://github.com/bradbrownjr/bpq-apps",
+        # No scheme: the full https:// URL is 39 columns and breaks mid-word
+        # inside a section on a phone. This is 31.
+        "github.com/bradbrownjr/rns-apps",
+        "github.com/bradbrownjr/bpq-apps",
         "",
         ra.heading("Operator", 2),
         "Brad Brown Jr, KC1JMH",
-        "Wireless Society of Southern Maine - Emergency Communications Team",
-        "<",
+        "Wireless Society of Southern Maine",
+        "Emergency Communications Team",
     ]
     return "\n".join(out + [ra.nav()])
 

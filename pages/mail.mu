@@ -6,7 +6,7 @@ Addressed by handle. Reply and Reply-with-quote work as on the boards; the
 draft is composed a paragraph at a time. Only the sender and the recipient
 can read a message.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 KIND = "mail"
 PER_PAGE = 10
 
@@ -105,7 +105,8 @@ def render():
     ok, msg = bbs.can_write(conn, ident)
     if not ok and not ra.handle_for(ident):
         return not_ready(msg)
-    a, v, box = ra.var("a"), ra.var("v"), ra.var("box", "in")
+    a, v = ra.var("a"), ra.var("v")
+    box = "out" if ra.var("box") == "out" else "in"
     mail_id, page = ra.int_var("m", 0), ra.int_var("p", 1)
 
     if v == "compose" or a in ("add", "undo", "send", "cancel"):

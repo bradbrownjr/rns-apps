@@ -70,11 +70,14 @@ def identity():
 
 
 def var(name, default=""):
-    return os.environ.get("var_" + name, default).strip()
+    """Link variable. link() and submit() percent-encode values, so decode."""
+    value = os.environ.get("var_" + name)
+    return default.strip() if value is None else unquote(value).strip()
 
 
 def field(name, default=""):
-    return os.environ.get("field_" + name, default).strip()
+    """Form field. input_field() shows '>' as FIELD_GT, so turn it back."""
+    return os.environ.get("field_" + name, default).replace(FIELD_GT, ">").strip()
 
 
 def arg(name, default=""):
@@ -91,10 +94,38 @@ def int_var(name, default=0):
 
 # ----------------------------------------------------------------- micron ---
 
+# A line starting with one of these is markup in NomadNet and MeshChat:
+# comment, divider, section reset, section heading.
+LINE_MARKUP = "#-<>"
+# Field values end at the first '>' and cannot escape it, so input_field()
+# shows '>' as this lookalike and field() turns it back.
+FIELD_GT = "\u203a"  # ›
+# Link labels end at the first ']', split on backticks and show backslashes
+# as typed, so they get lookalikes instead of escapes.
+_LABEL_CHARS = str.maketrans({"[": "(", "]": ")", "`": "'", "\r": " ", "\n": " "})
+
+
 def esc(text):
-    """Escape untrusted text for inline micron. Newlines become spaces."""
+    """
+    Escape untrusted text for micron text (not link labels or field values).
+    Newlines become spaces.
+
+    The result is also safe at the start of a line. A leading # - < or >
+    gets a backslash; both parsers drop a backslash before an ordinary
+    character. A leading backtick gets an empty bold toggle in front:
+    NomadNet strips a line's leading backslash and then still checks the
+    rest for `t (table), `{ (partial) and `( (image).
+
+    "#!" becomes "#\\!": NomadNet looks for #!bg= and #!fg= anywhere in a
+    page (Browser.py), so user text could otherwise recolor the whole page.
+    """
     text = str(text).replace("\r", " ").replace("\n", " ")
-    return text.replace("\\", "\\\\").replace("`", "\\`")
+    out = text.replace("\\", "\\\\").replace("`", "\\`").replace("#!", "#\\!")
+    if text and text[0] in LINE_MARKUP:
+        return "\\" + out
+    if text.startswith("`"):
+        return "`!`!" + out
+    return out
 
 
 def paragraphs(text):
@@ -108,26 +139,40 @@ def literal(text):
     return "`=\n{}\n`=".format(body)
 
 
+def link_label(text):
+    """Untrusted text made safe as a link label (see _LABEL_CHARS)."""
+    return str(text).translate(_LABEL_CHARS)
+
+
+def link_vars(variables):
+    """Link variables as name=value strings. Values are percent-encoded, so
+    no | ` = ] or space reaches the link; var() decodes them."""
+    return ["{}={}".format(k, quote(v)) for k, v in variables.items()]
+
+
 def link(label, page, **variables):
     """Link to a page on this node. page is a name like 'wall' or a full path."""
     path = page if page.startswith("/") else "/page/{}.mu".format(page)
     target = ":" + path
-    extra = "|".join("{}={}".format(k, v) for k, v in variables.items())
+    extra = "|".join(link_vars(variables))
     if extra:
         target += "`" + extra
-    return "`F{}`_`[{}`{}]`_`f".format(C_LINK, esc(label), target)
+    return "`F{}`_`[{}`{}]`_`f".format(C_LINK, link_label(label), target)
 
 
 def submit(label, page, fields="*", **variables):
     """Link that submits form fields (all by default) plus link variables."""
     path = page if page.startswith("/") else "/page/{}.mu".format(page)
     parts = [fields] if fields else []
-    parts += ["{}={}".format(k, v) for k, v in variables.items()]
-    return "`B357`F{}`[ {} `:{}`{}]`f`b".format("fff", esc(label), path, "|".join(parts))
+    parts += link_vars(variables)
+    return "`B357`F{}`[ {} `:{}`{}]`f`b".format("fff", link_label(label), path, "|".join(parts))
 
 
 def input_field(name, width=40, value=""):
-    return "`B333`<{}|{}`{}>`b".format(width, name, esc(value))
+    """Text field. Both parsers take the value raw up to the first '>', so
+    it is not escaped; '>' becomes FIELD_GT and newlines become spaces."""
+    value = str(value).replace("\r", " ").replace("\n", " ").replace(">", FIELD_GT)
+    return "`B333`<{}|{}`{}>`b".format(width, name, value)
 
 
 def quote(value):
@@ -160,12 +205,13 @@ def divider():
 
 
 def nav(*extra):
-    """Footer navigation. extra is a list of (label, page) or prebuilt links."""
+    """Footer navigation. extra is a list of (label, page) or prebuilt links.
+    Starts with '<' so the footer is not indented inside the last section."""
     items = []
     for item in extra:
         items.append(link(*item) if isinstance(item, tuple) else item)
     items.append(link("Main menu", "index"))
-    return "\n".join(["", divider(), "  ".join(items)])
+    return "\n".join(["<", "", divider(), "  ".join(items)])
 
 
 # ------------------------------------------------------------------ files ---

@@ -3,7 +3,7 @@
 Solar data and HF/VHF band conditions from hamqsl.com (port of bpq-apps
 hamqsl.py).
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 URL = "https://www.hamqsl.com/solarxml.php?nwra=north&muf=grnlnd"
 TTL = 60 * 60
 
@@ -58,19 +58,26 @@ def render():
     if data is None:
         return "\n".join(out + [ra.nav()])
 
-    def row(*pairs):
-        return "  ".join("{} {}".format(ra.dim(k + ":"), ra.esc(v)) for k, v in pairs)
+    def row(label, value):
+        """One label: value pair per line, so it fits a ~36-column phone screen."""
+        return "{} {}".format(ra.dim("{:<14}".format(label + ":")), ra.esc(value))
 
     out += [
         ra.dim("Source report: {}".format(data["updated"])),
         "",
         ra.heading("Solar-Terrestrial", 2),
-        row(("Solar Flux", data["solarflux"]), ("Sunspots", data["sunspots"])),
-        row(("A-Index", data["aindex"]), ("K-Index", data["kindex"]), ("K nt", data["kindexnt"])),
-        row(("X-Ray", data["xray"]), ("Helium", data["heliumline"])),
-        row(("Proton Flux", data["protonflux"]), ("Electron Flux", data["electronflux"])),
-        row(("Solar Wind", data["solarwind"]), ("Mag Field", data["magneticfield"])),
-        row(("Aurora", "{} / {}".format(data["aurora"], data["normalization"]))),
+        row("Solar Flux", data["solarflux"]),
+        row("Sunspots", data["sunspots"]),
+        row("A-Index", data["aindex"]),
+        row("K-Index", data["kindex"]),
+        row("K-Index (nt)", data["kindexnt"]),
+        row("X-Ray", data["xray"]),
+        row("Helium", data["heliumline"]),
+        row("Proton Flux", data["protonflux"]),
+        row("Electron Flux", data["electronflux"]),
+        row("Solar Wind", data["solarwind"]),
+        row("Mag Field", data["magneticfield"]),
+        row("Aurora", "{} / {}".format(data["aurora"], data["normalization"])),
         "",
         ra.heading("HF Conditions", 2),
         ra.dim("{:<10}{:<8}{}".format("Band", "Day", "Night")),
@@ -80,13 +87,17 @@ def render():
         out.append("{:<10}{}{}{}".format(band, cond(day), " " * max(1, 8 - len(day)), cond(night)))
     out += ["", ra.heading("VHF Conditions", 2)]
     for label, loc in ESKIP:
-        out.append(row((label, data["eskip_" + loc])))
+        out.append(row(label, data["eskip_" + loc]))
     out += [
-        row(("VHF Aurora", data["vhf_aurora"]), ("Aurora Lat", data["latdegree"])),
+        row("VHF Aurora", data["vhf_aurora"]),
+        row("Aurora Lat", data["latdegree"]),
         "",
         ra.heading("Ionosphere", 2),
-        row(("Geomag Field", data["geomagfield"]), ("Noise", data["signalnoise"])),
-        row(("MUF", data["muf"]), ("MUF Factor", data["muffactor"]), ("foF2", data["fof2"])),
+        row("Geomag Field", data["geomagfield"]),
+        row("Noise", data["signalnoise"]),
+        row("MUF", data["muf"]),
+        row("MUF Factor", data["muffactor"]),
+        row("foF2", data["fof2"]),
         "",
         "<",
         ra.dim("Data courtesy of hamqsl.com (N0NBH)."),
