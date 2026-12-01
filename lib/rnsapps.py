@@ -14,14 +14,20 @@ Author: Brad Brown Jr (KC1JMH)
 """
 
 import fcntl
+import hashlib
+import http.client
+import ipaddress
 import json
 import math
 import os
 import re
+import socket
+import ssl
 import sys
 import tempfile
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import contextmanager
@@ -541,49 +547,334 @@ def age_text(epoch):
 
 
 # ------------------------------------------------------------------ fetch ---
+# Two ways to fetch over HTTP:
+#
+#   http_get(url)   for URLs the code or the sysop wrote (APIs, feeds.json).
+#   safe_get(url)   for URLs that come from visitors or remote content (the
+#                   web browser, article links in feeds). It only connects to
+#                   public addresses, so a visitor can't use the node to reach
+#                   its own LAN, loopback or cloud metadata services.
+#
+# Both cap the response size while reading.
 
-def http_get(url, timeout=HTTP_TIMEOUT, headers=None):
+HTTP_MAX_BYTES = 8 * 1024 * 1024
+SAFE_PORTS = frozenset({80, 443, 8080, 8443})
+MAX_REDIRECTS = 5
+_REDIRECTS = {301, 302, 303, 307, 308}
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+class FetchError(Exception):
+    """A fetch failed in a way worth telling the visitor about."""
+
+
+class BlockedAddress(FetchError, PermissionError):
+    """The URL points somewhere this node refuses to connect to."""
+
+
+class TooLarge(FetchError):
+    """The response was bigger than the caller allowed."""
+
+
+class HTTPStatusError(FetchError):
+    """safe_get got a non-2xx, non-redirect status (.status)."""
+
+    def __init__(self, status):
+        super().__init__("HTTP {}".format(status))
+        self.status = status
+
+
+def is_public_ip(address):
+    """
+    True if address (str or ipaddress object) is a globally routable unicast
+    address. ipaddress's is_global follows the IANA special-purpose registries
+    (https://docs.python.org/3/library/ipaddress.html#ipaddress.IPv4Address.is_global)
+    but still calls multicast (224/4, ff0e::) and the deprecated site-local
+    range fec0::/10 global, so those are refused here too. IPv6 forms that
+    carry an IPv4 address (v4-mapped, 6to4, Teredo, NAT64) are judged by the
+    IPv4 address inside them.
+    """
+    try:
+        ip = ipaddress.ip_address(address) if isinstance(address, str) else address
+    except ValueError:
+        return False
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            return is_public_ip(ip.ipv4_mapped)
+        if ip.sixtofour is not None and not is_public_ip(ip.sixtofour):
+            return False
+        if ip.teredo is not None and not is_public_ip(ip.teredo[1]):
+            return False
+        if ip in _NAT64 and not is_public_ip(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)):
+            return False
+        if ip.is_site_local:
+            return False
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+
+
+def resolve_public(host, port):
+    """
+    Resolve host and return [(family, ip), ...]. Raises BlockedAddress if any
+    address is not public: a name with one public and one private address
+    must not be fetched at all, since the connect could land on either.
+    Callers connect to these IPs directly (no second lookup), which closes
+    the DNS-rebinding gap between checking a name and connecting to it.
+    getaddrinfo also turns numeric forms like 2130706433 or 0177.0.0.1 into
+    the address they mean, so those are checked as that address.
+    """
+    if not host:
+        raise BlockedAddress("That address has no host name.")
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError) as e:
+        raise FetchError("Can't resolve {}.".format(host)) from e
+    out = []
+    for family, _, _, _, sockaddr in infos:
+        ip = sockaddr[0]
+        if not is_public_ip(ip.split("%", 1)[0]):
+            raise BlockedAddress("That host isn't on the public internet.")
+        if (family, ip) not in out:
+            out.append((family, ip))
+    if not out:
+        raise FetchError("Can't resolve {}.".format(host))
+    return out
+
+
+def connect_pinned(addresses, port, timeout):
+    """TCP connect to the first reachable of the pre-validated addresses."""
+    err = None
+    for family, ip in addresses:
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        try:
+            sock.connect((ip, port))
+            return sock
+        except OSError as e:
+            sock.close()
+            err = e
+    raise err or OSError("no address to connect to")
+
+
+class _PinnedHTTP(http.client.HTTPConnection):
+    """HTTPConnection that connects to already-validated IPs while sending
+    the real host name in the Host header."""
+
+    def __init__(self, host, port, addresses, timeout):
+        super().__init__(host, port, timeout=timeout)
+        self._addresses = addresses
+
+    def connect(self):
+        self.sock = connect_pinned(self._addresses, self.port, self.timeout)
+
+
+class _PinnedHTTPS(_PinnedHTTP):
+    """TLS on a pinned connection. The certificate is still checked against
+    the host name, and SNI carries the host name (ssl.create_default_context
+    turns on CERT_REQUIRED and check_hostname; wrap_socket's server_hostname
+    sets both SNI and the name checked,
+    https://docs.python.org/3/library/ssl.html#ssl.create_default_context)."""
+
+    default_port = 443
+
+    def __init__(self, host, port, addresses, timeout):
+        super().__init__(host, port, addresses, timeout)
+        self._tls = ssl.create_default_context()
+
+    def connect(self):
+        super().connect()
+        self.sock = self._tls.wrap_socket(self.sock, server_hostname=self.host)
+
+
+def _read_capped(resp, max_bytes, deadline=None, truncate=False):
+    """
+    Read at most max_bytes from a file-like response. read(n) returns at most
+    n bytes and b"" at EOF, and handles chunked transfer coding
+    (https://docs.python.org/3/library/http.client.html#http.client.HTTPResponse.read).
+    Raises TooLarge past the cap unless truncate is set. Socket timeouts apply
+    per read, so deadline (time.monotonic) bounds the total time a slow server
+    can hold the page. Returns (body, truncated).
+    """
+    chunks, size = [], 0
+    while size <= max_bytes:
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError("response took too long")
+        data = resp.read(min(65536, max_bytes + 1 - size))
+        if not data:
+            return b"".join(chunks), False
+        chunks.append(data)
+        size += len(data)
+    if not truncate:
+        raise TooLarge("response is over {} bytes".format(max_bytes))
+    return b"".join(chunks)[:max_bytes], True
+
+
+class Response:
+    """Result of safe_get: final url, status, headers, body, truncated."""
+
+    def __init__(self, url, status, headers, body, truncated):
+        self.url, self.status, self.headers = url, status, headers
+        self.body, self.truncated = body, truncated
+
+
+def safe_get(url, timeout=HTTP_TIMEOUT, headers=None, max_bytes=HTTP_MAX_BYTES,
+             max_redirects=MAX_REDIRECTS, truncate=False, ports=SAFE_PORTS, deadline=None):
+    """
+    GET a URL that came from a visitor or from remote content.
+
+    http/https only, ports limited to `ports`, every resolved address must be
+    public (is_public_ip), and the connection goes to the validated IP. Each
+    redirect hop is checked the same way; max_redirects=0 makes any 3xx an
+    error. Caller headers are dropped once a redirect changes origin. The
+    body is capped at max_bytes (TooLarge, or cut short with truncate=True)
+    and the whole fetch, redirects included, must finish within `deadline`
+    seconds (default 2 * timeout). Non-2xx responses raise FetchError.
+    """
+    deadline = time.monotonic() + (deadline or timeout * 2)
+    extra = dict(headers or {})
+    origin = None
+    for hop in range(max_redirects + 1):
+        parts = urllib.parse.urlsplit(url)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https"):
+            raise BlockedAddress("Only http and https addresses work here.")
+        try:
+            port = parts.port or (443 if scheme == "https" else 80)
+        except ValueError:
+            raise BlockedAddress("That address has a bad port number.") from None
+        if port not in ports:
+            raise BlockedAddress("That port isn't allowed.")
+        host = parts.hostname or ""
+        if origin is not None and (scheme, host, port) != origin:
+            extra = {}
+        origin = (scheme, host, port)
+        addresses = resolve_public(host, port)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("fetch took too long")
+        cls = _PinnedHTTPS if scheme == "https" else _PinnedHTTP
+        conn = cls(host, port, addresses, min(timeout, remaining))
+        try:
+            path = parts.path or "/"
+            if parts.query:
+                path += "?" + parts.query
+            hdrs = {"User-Agent": USER_AGENT}
+            hdrs.update(extra)
+            conn.request("GET", path, headers=hdrs)
+            resp = conn.getresponse()
+            if resp.status in _REDIRECTS:
+                location = resp.getheader("Location")
+                if not location:
+                    raise FetchError("HTTP {} without a Location header".format(resp.status))
+                if hop >= max_redirects:
+                    raise FetchError("too many redirects" if max_redirects else
+                                     "HTTP {} redirect not followed".format(resp.status))
+                url = urllib.parse.urljoin(url, location.strip())
+                continue
+            if not 200 <= resp.status < 300:
+                raise HTTPStatusError(resp.status)
+            body, cut = _read_capped(resp, max_bytes, deadline, truncate)
+            return Response(url, resp.status, resp.headers, body, cut)
+        finally:
+            conn.close()
+    raise FetchError("too many redirects")
+
+
+def http_get(url, timeout=HTTP_TIMEOUT, headers=None, max_bytes=HTTP_MAX_BYTES, truncate=False):
+    """GET a trusted URL (one the code or the sysop wrote). Raises TooLarge
+    past max_bytes, or returns the first max_bytes with truncate=True.
+    Use safe_get for URLs from visitors or remote content."""
     hdrs = {"User-Agent": USER_AGENT}
     hdrs.update(headers or {})
     req = urllib.request.Request(url, headers=hdrs)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+        return _read_capped(resp, max_bytes, truncate=truncate)[0]
 
 
-def http_json(url, timeout=HTTP_TIMEOUT, headers=None):
-    return json.loads(http_get(url, timeout, headers).decode("utf-8", "replace"))
+def http_json(url, timeout=HTTP_TIMEOUT, headers=None, max_bytes=HTTP_MAX_BYTES):
+    return json.loads(http_get(url, timeout, headers, max_bytes).decode("utf-8", "replace"))
+
+
+# ------------------------------------------------------------------ cache ---
+
+def cache_path(key):
+    """
+    Cache file for a key: a readable prefix plus a SHA-1 of the whole key, so
+    keys that differ only in punctuation or case get different files and long
+    keys (URLs) stay under the 255-byte file name limit.
+    """
+    prefix = re.sub(r"[^A-Za-z0-9_.-]", "_", key)[:60]
+    digest = hashlib.sha1(key.encode("utf-8", "surrogatepass")).hexdigest()
+    return os.path.join(CACHE_DIR, "{}-{}.json".format(prefix, digest))
+
+
+class CacheResult(tuple):
+    """
+    (data, ts, stale), so `data, ts, stale = cached(...)` still works, plus:
+
+        failed   the fetch was tried this time and raised
+        error    that exception, or None
+
+    `failed and data is None` means the source is unreachable and nothing is
+    cached, which is different from a fetch that found nothing.
+    """
+
+    def __new__(cls, data, ts, stale, error=None):
+        self = super().__new__(cls, (data, ts, stale))
+        self.error = error
+        return self
+
+    data = property(lambda self: self[0])
+    ts = property(lambda self: self[1])
+    stale = property(lambda self: self[2])
+    failed = property(lambda self: self.error is not None)
 
 
 def cached(key, ttl, fetch):
     """
-    Return (data, fetched_epoch, stale) for a cache key.
+    Return CacheResult(data, fetched_epoch, stale) for a cache key.
 
     Serves the cache while it is younger than ttl seconds. Otherwise calls
     fetch(), stores the result, and falls back to the old cache if fetch()
-    fails. Returns (None, None, True) when there is nothing at all.
+    fails. Returns (None, None, True) with .failed set when there is nothing
+    at all. A fetch that raises is never cached, so raise for any failure
+    that must not be remembered.
     """
     os.makedirs(CACHE_DIR, exist_ok=True)
-    path = os.path.join(CACHE_DIR, re.sub(r"[^A-Za-z0-9_.-]", "_", key) + ".json")
+    path = cache_path(key)
     entry = load_json(path, None)
     if entry and time.time() - entry.get("ts", 0) < ttl:
-        return entry["data"], entry["ts"], False
+        return CacheResult(entry["data"], entry["ts"], False)
     try:
         data = fetch()
-        entry = {"ts": time.time(), "data": data}
-        save_json(path, entry)
-        return data, entry["ts"], False
-    except Exception:
+    except Exception as e:
         log_error("fetch failed for {}".format(key))
         if entry:
-            return entry["data"], entry["ts"], True
-        return None, None, True
+            return CacheResult(entry["data"], entry["ts"], True, e)
+        return CacheResult(None, None, True, e)
+    entry = {"ts": time.time(), "data": data}
+    try:
+        save_json(path, entry)
+    except (OSError, TypeError, ValueError):
+        log_error("cache write failed for {}".format(key))
+    return CacheResult(data, entry["ts"], False)
 
 
 def cache_peek(key):
     """(data, ts) from the cache regardless of age, or (None, None). Never fetches."""
-    path = os.path.join(CACHE_DIR, re.sub(r"[^A-Za-z0-9_.-]", "_", key) + ".json")
-    entry = load_json(path, None)
+    entry = load_json(cache_path(key), None)
     return (entry["data"], entry["ts"]) if entry else (None, None)
+
+
+def cache_put(key, data):
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    save_json(cache_path(key), {"ts": time.time(), "data": data})
+
+
+def cache_drop(key):
+    try:
+        os.remove(cache_path(key))
+    except OSError:
+        pass
 
 
 def freshness(ts, stale):
@@ -627,19 +918,31 @@ def distance_mi(lat1, lon1, lat2, lon2):
 
 
 def hamdb(call):
-    """HamDB (US FCC data) record for a callsign, or None. Cached 24 h."""
+    """HamDB (US FCC data) record for a callsign, or None. Cached 24 h.
+    Raises FetchError when HamDB is unreachable and nothing is cached."""
     call = call.upper()
-    data, _, _ = cached("hamdb_" + call, 86400,
-                        lambda: http_json("https://api.hamdb.org/v1/{}/json".format(call)))
+    res = cached("hamdb_" + call, 86400,
+                 lambda: http_json("https://api.hamdb.org/v1/{}/json".format(call)))
+    if res.failed and res.data is None:
+        raise FetchError("The callsign lookup service (hamdb.org) is unreachable.")
+    data = res.data
     rec = (data or {}).get("hamdb", {}).get("callsign", {})
     return rec if rec.get("call") and rec.get("call") != "NOT_FOUND" else None
 
 
 def nws_point(lat, lon):
-    """NWS /points metadata (grid, forecast URLs, nearest city/state). Cached 30 days."""
+    """NWS /points metadata (grid, forecast URLs, nearest city/state). Cached 30 days.
+    Raises FetchError when the NWS is unreachable and nothing is cached."""
     key = "nwspoint_{:.4f}_{:.4f}".format(lat, lon)
-    data, _, _ = cached(key, 30 * 86400,
-                        lambda: http_json("https://api.weather.gov/points/{:.4f},{:.4f}".format(lat, lon)))
+    res = cached(key, 30 * 86400,
+                 lambda: http_json("https://api.weather.gov/points/{:.4f},{:.4f}".format(lat, lon)))
+    if res.failed and res.data is None:
+        # The NWS answers 404 (or 400) for points outside its coverage: that
+        # is "no data here", not an outage.
+        if isinstance(res.error, urllib.error.HTTPError) and res.error.code in (400, 404):
+            return {}
+        raise FetchError("The National Weather Service is unreachable.")
+    data = res.data
     return (data or {}).get("properties") or {}
 
 
@@ -648,7 +951,7 @@ def resolve_location(text):
     Turn user input into (lat, lon, label). Accepts a callsign (HamDB),
     a Maidenhead grid, 'lat,lon', or a place name / ZIP (OpenStreetMap
     Nominatim, cached 30 days). Raises ValueError with a visitor-friendly
-    message when it can't.
+    message when it can't, or FetchError when a lookup service is down.
     """
     text = " ".join(text.split())
     if not text:
@@ -665,7 +968,10 @@ def resolve_location(text):
     if m:
         return float(m.group(1)), float(m.group(2)), "{}, {}".format(m.group(1), m.group(2))
     url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=" + urllib.parse.quote(text)
-    data, _, _ = cached("geo_" + text.lower(), 30 * 86400, lambda: http_json(url))
+    res = cached("geo_" + text.lower(), 30 * 86400, lambda: http_json(url))
+    if res.failed and res.data is None:
+        raise FetchError("The place-name lookup is unreachable. Try a grid square or lat,lon.")
+    data = res.data
     if not data:
         raise ValueError("Couldn't find '{}'. Try a ZIP, 'City ST', or a grid square.".format(text))
     return float(data[0]["lat"]), float(data[0]["lon"]), text
