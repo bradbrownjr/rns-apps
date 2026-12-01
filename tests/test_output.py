@@ -227,7 +227,9 @@ class PhoneWidthTests(unittest.TestCase):
         data["vhf_aurora"] = "Band Closed"
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "cache"))
-            with open(os.path.join(tmp, "cache", "hamqsl.json"), "w") as f:
+            import hashlib
+            name = "hamqsl-{}.json".format(hashlib.sha1(b"hamqsl").hexdigest())
+            with open(os.path.join(tmp, "cache", name), "w") as f:
                 json.dump({"ts": time.time(), "data": data}, f)
             lines = self.run_page("hamqsl.mu", tmp)
         # Label rows and the band table; headings and the freshness note wrap at spaces.
