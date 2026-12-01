@@ -6,7 +6,7 @@ Set "ical_url" (and optionally "timezone", default America/New_York) in
 /data/apps/config.json. The feed is cached for an hour and served stale,
 clearly marked, if it can't be fetched.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -18,7 +18,7 @@ import rnsapps as ra  # noqa: E402
 import htmltext  # noqa: E402
 import ical  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 TTL = 3600
 PER_PAGE = 8
 
@@ -54,7 +54,9 @@ def render():
     text, ts, stale = ra.cached("ical", TTL, lambda: ra.http_get(url, timeout=15).decode("utf-8", "replace"))
     if text is None:
         return "\n".join([ra.heading("Calendar"), ra.freshness(ts, stale), ra.nav()])
-    events = ical.upcoming(text, cfg.get("timezone", "America/New_York"), days_back=0, days_ahead=180)
+    skipped = []
+    events = ical.upcoming(text, cfg.get("timezone", "America/New_York"), days_back=0, days_ahead=180,
+                           skipped=skipped)
 
     if ra.var("e"):
         return "\n".join(detail(events, ra.var("e")))
@@ -68,6 +70,8 @@ def render():
         out.append(ra.dim(when(ev)))
         out.append(ra.link(ev["summary"][:60], "calendar", e=ev["id"]))
         out.append("")
+    if skipped:
+        out.append(ra.dim("{} event(s) use a repeat rule this page can't read and are not shown.".format(len(skipped))))
     out.append(ra.dim("Page {} of {}  (times {})".format(page, pages, cfg.get("timezone", "America/New_York"))))
     pager = []
     if page > 1:
