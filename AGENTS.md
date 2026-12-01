@@ -81,6 +81,12 @@ use `ra.device_identity()` only when the physical device matters.
 ### Output
 - **ALWAYS** escape untrusted text with `ra.esc()` (backtick and backslash are
   micron control characters). Wrap fetched preformatted text in `ra.literal()`.
+  `ra.esc()` output is also safe at the start of a line (`#`, `-`, `<`, `>`).
+- **NEVER** pass `ra.esc()` output to `ra.link`, `ra.submit` or
+  `ra.input_field`. Link labels and field values can't be escaped in micron:
+  `ra.link` swaps brackets and backticks for lookalikes, `ra.input_field` shows `>` as `›`
+  (`ra.field` turns it back), and link variable values are percent-encoded
+  (`ra.var` decodes them). Hand-built links use `ra.link_label()`.
 - **ALWAYS** start pages with `#!c=0` (done by `ra.run`) so clients don't cache
   dynamic output.
 - **ALWAYS** keep pages small; Reticulum also runs over LoRa and packet. No
