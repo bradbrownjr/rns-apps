@@ -10,7 +10,7 @@ bpq-apps antenna.py). One page, switched by the `v` link variable:
 Database entries need an identified visitor, are labelled with their handle
 (never a callsign), and are rate limited per identity.
 
-Version: 1.1
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -22,7 +22,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.1"
+VERSION = "1.2"
 DB_FILE = "antenna_db.json"
 MAX_ENTRIES = 500
 PER_PAGE = 5
@@ -70,15 +70,15 @@ RANDOM_LENGTHS = [
 US_PLAN = [
     {'band': '160m', 'range': '1.800-2.000', 'segments': [('1.800-2.000', 'All', 'YYY..')], 'key_freqs': [('1.800-1.810', 'Digital modes'), ('1.810', 'CW QRP calling'), ('1.838', 'PSK31'), ('1.840', 'FT8'), ('1.842', 'JS8Call'), ('1.845', 'SSTV'), ('1.850', 'CW/Phone boundary*'), ('1.885', 'AM calling'), ('1.900', 'SSB activity center')]},
     {'band': '80m', 'range': '3.500-4.000', 'segments': [('3.500-3.525', 'CW/D', 'Y....'), ('3.525-3.600', 'CW/D', 'YYYcc'), ('3.600-3.700', 'Ph/Im', 'Y....'), ('3.700-3.800', 'Ph/Im', 'YY...'), ('3.800-4.000', 'Ph/Im', 'YYY..')], 'notes': ['c=CW only, 200W max'], 'key_freqs': [('3.560', 'CW QRP calling'), ('3.573', 'FT8'), ('3.575', 'FT4'), ('3.578', 'JS8Call'), ('3.580', 'PSK31'), ('3.583-3.600', 'Winlink gateways'), ('3.585-3.600', 'RTTY'), ('3.790-3.800', 'DX window*'), ('3.845', 'SSTV'), ('3.860', 'ARES/Emerg nets'), ('3.880', 'AM calling'), ('3.985', 'SSB QRP calling')]},
-    {'band': '60m', 'range': '5 MHz', 'channels': [('1', '5332.0', '5330.5'), ('2', '5348.0', '5346.5'), ('3', '5358.5', '5357.0'), ('4', '5373.0', '5371.5'), ('5', '5405.0', '5403.5')], 'notes': ['100W ERP max, USB/CW/Digital', '2.8 kHz bandwidth per channel'], 'key_freqs': [('5.357 (Ch3)', 'FT8'), ('5.371 (Ch4)', 'Winlink/SHARES')]},
-    {'band': '40m', 'range': '7.000-7.300', 'segments': [('7.000-7.025', 'CW/D', 'Y....'), ('7.025-7.125', 'CW/D', 'YYYcc'), ('7.125-7.175', 'Ph/Im', 'Y....'), ('7.175-7.300', 'Ph/Im', 'YYY..')], 'notes': ['c=CW only, 200W max'], 'key_freqs': [('7.030', 'CW QRP calling'), ('7.040', 'RTTY DX'), ('7.047.5', 'FT4'), ('7.070', 'PSK31'), ('7.074', 'FT8'), ('7.078', 'JS8Call'), ('7.080-7.100', 'RTTY'), ('7.083-7.101', 'Winlink gateways'), ('7.171', 'SSTV'), ('7.285', 'SSB QRP calling'), ('7.290', 'AM calling')]},
+    {'band': '60m', 'range': '5 MHz', 'channels': [('1', '5332.0', '5330.5'), ('2', '5348.0', '5346.5'), ('3', '5373.0', '5371.5'), ('4', '5405.0', '5403.5')], 'segment': '5351.5-5366.5 kHz', 'notes': ['E/A/G only. USB, CW, data', '100W ERP max on the channels', '9.15W ERP max in 5351.5-5366.5 kHz', '2.8 kHz max bandwidth', '47 CFR 97.303(h), 97.313(i); in effect since 2026-02-13'], 'key_freqs': [('5.357', 'FT8 (in 5351.5-5366.5 kHz)'), ('5.371 (Ch3)', 'Winlink/SHARES')]},
+    {'band': '40m', 'range': '7.000-7.300', 'segments': [('7.000-7.025', 'CW/D', 'Y....'), ('7.025-7.125', 'CW/D', 'YYYcc'), ('7.125-7.175', 'Ph/Im', 'YY...'), ('7.175-7.300', 'Ph/Im', 'YYY..')], 'notes': ['c=CW only, 200W max'], 'key_freqs': [('7.030', 'CW QRP calling'), ('7.040', 'RTTY DX'), ('7.0475', 'FT4'), ('7.070', 'PSK31'), ('7.074', 'FT8'), ('7.078', 'JS8Call'), ('7.080-7.100', 'RTTY'), ('7.083-7.101', 'Winlink gateways'), ('7.171', 'SSTV'), ('7.285', 'SSB QRP calling'), ('7.290', 'AM calling')]},
     {'band': '30m', 'range': '10.10-10.15', 'segments': [('10.10-10.15', 'CW/D', 'YYY..')], 'notes': ['200W PEP all classes', 'No phone permitted'], 'key_freqs': [('10.106', 'CW QRP calling'), ('10.130', 'JS8Call'), ('10.136', 'FT8'), ('10.140', 'FT4'), ('10.141-10.145', 'Winlink gateways'), ('10.142', 'PSK31')]},
     {'band': '20m', 'range': '14.00-14.35', 'segments': [('14.00-14.025', 'CW/D', 'Y....'), ('14.025-14.15', 'CW/D', 'YYY..'), ('14.15-14.175', 'Ph/Im', 'Y....'), ('14.175-14.225', 'Ph/Im', 'YY...'), ('14.225-14.35', 'Ph/Im', 'YYY..')], 'key_freqs': [('14.060', 'CW QRP calling'), ('14.070', 'PSK31'), ('14.074', 'FT8'), ('14.078', 'JS8Call'), ('14.080', 'FT4'), ('14.085-14.099', 'RTTY'), ('14.095-14.101', 'Winlink gateways'), ('14.100', 'IARU Beacon [AVOID]'), ('14.230', 'SSTV calling'), ('14.285', 'SSB QRP calling'), ('14.286', 'AM calling'), ('14.300', 'Maritime/Emergency')]},
     {'band': '17m', 'range': '18.07-18.17', 'segments': [('18.068-18.11', 'CW/D', 'YYY..'), ('18.11-18.168', 'Ph/Im', 'YYY..')], 'notes': ['WARC band: no contests'], 'key_freqs': [('18.095', 'CW DX window'), ('18.100', 'FT8 / PSK31'), ('18.103-18.105', 'Winlink gateways'), ('18.104', 'FT4 / JS8Call'), ('18.110', 'IARU Beacon [AVOID]')]},
     {'band': '15m', 'range': '21.00-21.45', 'segments': [('21.00-21.025', 'CW/D', 'Y....'), ('21.025-21.20', 'CW/D', 'YYYcc'), ('21.20-21.225', 'Ph/Im', 'Y....'), ('21.225-21.275', 'Ph/Im', 'YY...'), ('21.275-21.45', 'Ph/Im', 'YYY..')], 'notes': ['c=CW only, 200W max'], 'key_freqs': [('21.060', 'CW QRP calling'), ('21.070', 'PSK31'), ('21.074', 'FT8'), ('21.078', 'JS8Call'), ('21.080-21.100', 'RTTY'), ('21.095-21.101', 'Winlink gateways'), ('21.140', 'FT4'), ('21.150', 'IARU Beacon [AVOID]'), ('21.285', 'SSB QRP calling'), ('21.340', 'SSTV')]},
     {'band': '12m', 'range': '24.89-24.99', 'segments': [('24.89-24.93', 'CW/D', 'YYY..'), ('24.93-24.99', 'Ph/Im', 'YYY..')], 'notes': ['WARC band: no contests'], 'key_freqs': [('24.910', 'CW QRP calling'), ('24.915', 'FT8'), ('24.919', 'FT4'), ('24.920', 'PSK31'), ('24.922', 'JS8Call'), ('24.925', 'Winlink gateways'), ('24.930', 'IARU Beacon [AVOID]')]},
     {'band': '10m', 'range': '28.00-29.70', 'segments': [('28.00-28.30', 'CW/D', 'YYYYY'), ('28.30-28.50', 'CW/Ph', 'YYYYY'), ('28.50-29.70', 'All', 'YYY..')], 'notes': ['T/N: 28.0-28.5 only, 200W'], 'key_freqs': [('28.060', 'CW QRP calling'), ('28.074', 'FT8'), ('28.078', 'JS8Call'), ('28.080-28.100', 'RTTY'), ('28.095-28.101', 'Winlink gateways'), ('28.120', 'PSK31'), ('28.180', 'FT4'), ('28.190-28.225', 'Beacon sub-band'), ('28.200', 'IARU Beacon [AVOID]'), ('28.360', 'SSB QRP calling'), ('28.680', 'SSTV'), ('29.00-29.20', 'AM sub-band*'), ('29.30-29.51', 'Satellite sub-band*'), ('29.52-29.58', 'FM repeater inputs'), ('29.600', 'FM simplex calling'), ('29.62-29.68', 'FM repeater outputs')]},
-    {'band': '6m', 'range': '50.00-54.00', 'segments': [('50.00-50.10', 'CW', 'YYYY.'), ('50.10-50.30', 'SSB/CW', 'YYYY.'), ('50.30-50.60', 'All', 'YYYY.'), ('51.00-54.00', 'FM/Rpt', 'YYYY.')], 'key_freqs': [('50.060-50.080', 'Beacon sub-band'), ('50.090', 'CW calling'), ('50.110', 'DX CW/SSB calling'), ('50.125', 'SSB calling'), ('50.260', 'Meteor scatter MSK'), ('50.313', 'FT8'), ('50.318', 'FT4 / JS8Call'), ('50.680', 'SSTV'), ('52.525', 'FM simplex calling')]},
+    {'band': '6m', 'range': '50.00-54.00', 'segments': [('50.00-50.10', 'CW', 'YYYY.'), ('50.10-50.30', 'SSB/CW', 'YYYY.'), ('50.30-50.60', 'All', 'YYYY.'), ('50.60-50.80', 'NonVc', 'YYYY.'), ('50.80-51.00', 'RmCtl', 'YYYY.'), ('51.00-54.00', 'FM/Rpt', 'YYYY.')], 'key_freqs': [('50.060-50.080', 'Beacon sub-band'), ('50.090', 'CW calling'), ('50.110', 'DX CW/SSB calling'), ('50.125', 'SSB calling'), ('50.260', 'Meteor scatter MSK'), ('50.313', 'FT8'), ('50.318', 'FT4 / JS8Call'), ('50.680', 'SSTV'), ('52.525', 'FM simplex calling')]},
     {'band': '2m', 'range': '144.0-148.0', 'segments': [('144.00-144.10', 'CW/EME', 'YYYY.'), ('144.10-144.30', 'SSB/CW', 'YYYY.'), ('144.30-144.50', 'Sat/OSCAR', 'YYYY.'), ('144.50-145.50', 'Rpt/Digi', 'YYYY.'), ('145.50-146.00', 'Sat/Misc', 'YYYY.'), ('146.01-148.00', 'FM/Rpt', 'YYYY.')], 'key_freqs': [('144.174', 'FT8'), ('144.178', 'JS8Call'), ('144.200', 'SSB calling'), ('144.275-144.300', 'Beacons only'), ('144.390', 'APRS'), ('145.800', 'ISS voice downlink'), ('145.825', 'ISS packet/APRS'), ('146.520', 'FM simplex calling'), ('146.535', 'ARES simplex'), ('147.555', 'ARES backup simplex')]},
     {'band': '70cm', 'range': '420.0-450.0', 'segments': [('420.0-432.0', 'ATV', 'YYYY.'), ('432.0-432.10', 'EME/CW', 'YYYY.'), ('432.10-433.0', 'SSB/Digi', 'YYYY.'), ('435.0-438.0', 'Sat only*', 'YYYY.'), ('442.0-445.0', 'FM rptrs', 'YYYY.'), ('447.0-450.0', 'FM inputs', 'YYYY.')], 'notes': ['Shared w/ govt radiolocation'], 'key_freqs': [('432.100', 'SSB/CW calling'), ('432.174', 'FT8'), ('435.0-438.0', 'Satellite [AVOID]'), ('446.000', 'FM simplex calling')]},
 ]
@@ -199,9 +199,14 @@ def result_lines(c, freq):
                 kv("Vertical", ft_m(five)), kv("Radials", "{:.1f} ft min".format(quarter)), "",
                 "Needs a matching network. About 1.5 dB gain over 1/4 wave."]
         matching = quarter * 0.05
+        # One conductor is 3/4 wave (the 1/2 wave radiator plus a 1/4 wave
+        # section), the other is the 1/4 wave stub, shorted at the bottom
+        # (Wikipedia, J-pole antenna). 3/4 wave = 3 x quarter, so wire total
+        # = 4 x quarter = one full wave (936 / MHz).
         return "J-pole / Slim Jim {}".format(head), [
-            kv("Total", ft_m(half * 1.25)), kv("Radiator", "{:.1f} ft (3/4 wave)".format(half * 0.75 * 2)),
-            kv("Stub", "{:.1f} ft (1/4 wave)".format(quarter)), kv("Gap", "{:.1f} in".format(matching * 12)), "",
+            kv("Long elem", ft_m(quarter * 3)), kv("Stub", ft_m(quarter)),
+            kv("Wire total", ft_m(quarter * 4)), kv("Gap", "{:.1f} in".format(matching * 12)), "",
+            "The long element (3/4 wave) is also the overall height.",
             "No radials needed. Feed tap about 5% up from the gap."]
 
     if c == "nvis":
@@ -299,8 +304,11 @@ def view_plan():
 
     out = [ra.heading("{} ({})".format(entry["band"], entry["range"]))]
     if entry.get("channels"):
-        out += ["Channelized: 5 USB channels", ra.dim("Ch  Center kHz  Dial kHz")]
+        out += ["{} channels plus one segment".format(len(entry["channels"])),
+                ra.dim("Ch  Center kHz  Dial kHz")]
         out += ["{:<3} {:>10} {:>10}".format(*ch) for ch in entry["channels"]]
+        if entry.get("segment"):
+            out.append(ra.esc("Segment: " + entry["segment"]))
     elif entry.get("segments"):
         out += [ra.dim("{:<13} {:<5} {}".format("Segment", "Mode", "EAGTN"))]
         out += [ra.esc("{:<13} {:<5} {}".format(*seg)) for seg in entry["segments"]]
