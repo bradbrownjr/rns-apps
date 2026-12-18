@@ -269,6 +269,17 @@ class FollowLinksTests(DataDirTest):
         self.click(out, 'Yes, delete', ALICE)
         self.assertEqual(self.count('nodes'), 0)
 
+    def test_blank_node_name_uses_announce(self):
+        def add(h):
+            return self.click(self.page('nodes', ALICE, v='add', c='BBS'), 'Add to directory', ALICE, addr=h, name='')
+        self.conn.execute("INSERT INTO node_seen VALUES (?,?,0,0)",
+                          ('e' * 32, '\U0001F30E RnsSpace \U0001F30E | Social media platform for Reticulum'))
+        self.assertIn('Added.', add('e' * 32))
+        name = self.conn.execute("SELECT name FROM nodes").fetchone()[0]
+        self.assertLessEqual(len(name), 40)
+        self.assertTrue(name.startswith('\U0001F30E RnsSpace'))
+        self.assertIn('Type one in', add('f' * 32))
+
     def test_antenna(self):
         def entries():
             return ra.load_json(ra.data_path('antenna_db.json'), {'antennas': []})['antennas']

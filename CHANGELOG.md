@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **nodes** 1.4: adding a node with the name left blank works when its announced name is over 40 characters.
+
 Security release. Links that change something now carry a token, so a page on
 another node can't make your client delete, post or approve anything here.
 Pages opened before the update need a reload before their links work.

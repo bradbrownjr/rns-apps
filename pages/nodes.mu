@@ -11,7 +11,7 @@ time and feeds the "Recently heard" list that new entries are added from.
 Authors can delete their own entries; sysops can delete any.
 Categories come from config.json "node_categories" (defaults below).
 
-Version: 1.3
+Version: 1.4
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.3"
+VERSION = "1.4"
 PAGE = "nodes"
 PER_PAGE = 10
 ADD_INTERVAL = 60          # seconds between new entries per identity
@@ -137,6 +137,17 @@ def count(conn, where="", params=()):
 
 # ---------------------------------------------------------------- actions ---
 
+def announced_name(conn, h):
+    """The name a node announces, cut at a word to fit MAX_NAME ('' if not heard)."""
+    row = conn.execute("SELECT name FROM node_seen WHERE hash=?", (h,)).fetchone() if h else None
+    name = " ".join(((row["name"] if row else "") or "").split())
+    if len(name) > MAX_NAME:
+        cut = name[:MAX_NAME + 1].rsplit(" ", 1)[0]
+        name = cut if len(cut) <= MAX_NAME else name[:MAX_NAME]
+        name = name.rstrip(" |-:,")
+    return name
+
+
 def add_entry(conn, ident, cat, addr, path, name, desc):
     ok, why = bbs.can_write(conn, ident)
     if not ok:
@@ -151,8 +162,9 @@ def add_entry(conn, ident, cat, addr, path, name, desc):
     name = " ".join(name.split())
     desc = " ".join(desc.split())
     if not name:
-        row = conn.execute("SELECT name FROM node_seen WHERE hash=?", (h,)).fetchone()
-        name = (row["name"] if row else "") or ""
+        name = announced_name(conn, h)
+        if len(name) < 2:
+            return False, "We haven't heard a name from that node. Type one in.", None
     if len(name) < 2 or len(name) > MAX_NAME:
         return False, "Name must be 2-{} characters.".format(MAX_NAME), None
     if len(desc) > MAX_DESC:
@@ -332,8 +344,7 @@ def add_view(conn, ident, note=()):
         for c in categories():
             out.append("  " + ra.link(c, PAGE, v="add", c=ra.quote(c), h=h))
         return "\n".join(out + [ra.nav(("Directory", PAGE))])
-    seen = conn.execute("SELECT name FROM node_seen WHERE hash=?", (h,)).fetchone() if h else None
-    name = ra.field("name") or (seen["name"] if seen else "")
+    name = ra.field("name") or announced_name(conn, h)
     out += [
         "Category: {}  {}".format(ra.bold(cat), ra.link("change", PAGE, v="add", h=h)),
         "",
