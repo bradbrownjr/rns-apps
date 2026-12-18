@@ -2,7 +2,7 @@
 """
 About this node.
 
-Version: 1.6
+Version: 1.7
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -13,7 +13,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.6"
+VERSION = "1.7"
 
 
 def network_summary():
@@ -35,6 +35,8 @@ def render():
         "We run a Reticulum gateway and a propagation node for the community. The gateway connects Reticulum users, and the propagation node stores messages for later delivery.",
         "",
         "Our apps provide message boards, mail, weather, radio tools, and access to services including the web, Gopher, and Wikipedia.",
+        "",
+        "To share our connections, add a TCP client interface to your Reticulum setup with host gateway.mainelan.net and port 4242.",
         "",
         ra.heading("Features", 2),
         "* Some information is cached and remains available when the internet is down.",

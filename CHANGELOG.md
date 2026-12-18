@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **stats** 1.0: gateway interfaces, neighbors, announces received and nodes heard, in the menu after About. `tools/gateway_stats.py` collects them every 5 minutes; interfaces and neighbors need `gateway_transport_id` in `config.json` (see README).
+- **about** 1.7: explain how to connect to the gateway at gateway.mainelan.net.
 - **about** 1.6: show the neighbor count and link to Stats.
 
 - **backup** 1.1: snapshot the LoRD database consistently, including committed WAL data.
