@@ -2,35 +2,27 @@
 """
 About this node.
 
-Version: 1.5
+Version: 1.6
 Author: Brad Brown Jr (KC1JMH)
 """
 
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.5"
+VERSION = "1.6"
 
 
-def uptime():
-    """
-    Age of PID 1, i.e. the NomadNet node inside the container. /proc/uptime
-    alone is the host kernel's uptime, since containers share the kernel.
-    """
-    try:
-        with open("/proc/uptime") as f:
-            host_up = float(f.read().split()[0])
-        with open("/proc/1/stat") as f:
-            # starttime is field 22; split after the "(comm)" field, which may contain spaces
-            start_ticks = int(f.read().rsplit(")", 1)[1].split()[19])
-        seconds = int(host_up - start_ticks / os.sysconf("SC_CLK_TCK"))
-    except (OSError, ValueError, IndexError):
-        return "unknown"
-    days, rem = divmod(seconds, 86400)
-    return "{}d {}h {}m".format(days, rem // 3600, rem % 3600 // 60)
+def network_summary():
+    """Label for the STATS link, with the neighbor count while it is fresh."""
+    gateway = ra.load_json(ra.data_path("stats.json"), {}).get("gateway")
+    if not gateway or time.time() - gateway["updated"] > 900:
+        return "Interfaces and stats"
+    count = sum(i["neighbors"] for i in gateway["interfaces"])
+    return "{} neighbor{}, more stats".format(count, "" if count == 1 else "s")
 
 
 def render():
@@ -51,9 +43,10 @@ def render():
         "",
         ra.heading("Node", 2),
         "{} {}".format(ra.dim("Version:"), ra.VERSION),
-        "{} {}".format(ra.dim("Uptime:"), uptime()),
+        "{} {}".format(ra.dim("Uptime:"), ra.node_uptime()),
         "{} {}".format(ra.dim("Registered users:"), len(ra.users())),
         "{} {}".format(ra.dim("You:"), ra.display_name(ident)),
+        "{} {}".format(ra.dim("Network:"), ra.link(network_summary(), "stats")),
         "",
         ra.heading("Source", 2),
         # No scheme: the full https:// URL is 39 columns and breaks mid-word

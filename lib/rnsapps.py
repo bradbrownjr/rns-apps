@@ -9,7 +9,7 @@ micron. The page gets no stdin, and its environment holds only PATH plus:
     field_<name>      submitted form fields
     var_<name>        link variables
 
-Version: 1.7
+Version: 1.8
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -33,7 +33,7 @@ import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-VERSION = "1.7"
+VERSION = "1.8"
 
 # NomadNet passes no environment beyond PATH, so these defaults are what the
 # container uses. The env overrides exist for running pages locally.
@@ -581,6 +581,24 @@ def fmt_ts(iso, fmt="%m/%d %H:%M"):
         return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").strftime(fmt)
     except (TypeError, ValueError):
         return "--/-- --:--"
+
+
+def node_uptime():
+    """
+    Age of PID 1, i.e. the NomadNet node inside the container. /proc/uptime
+    alone is the host kernel's uptime, since containers share the kernel.
+    """
+    try:
+        with open("/proc/uptime") as f:
+            host_up = float(f.read().split()[0])
+        with open("/proc/1/stat") as f:
+            # starttime is field 22; split after the "(comm)" field, which may contain spaces
+            start_ticks = int(f.read().rsplit(")", 1)[1].split()[19])
+        seconds = int(host_up - start_ticks / os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError):
+        return "unknown"
+    days, rem = divmod(seconds, 86400)
+    return "{}d {}h {}m".format(days, rem // 3600, rem % 3600 // 60)
 
 
 def age_text(epoch):

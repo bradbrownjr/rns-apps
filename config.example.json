@@ -3,6 +3,7 @@
   "sysops": [
     "0123456789abcdef0123456789abcdef"
   ],
+  "gateway_transport_id": "",
   "repeaterbook_token": "",
   "contact": "sysop@example.org",
   "ical_url": "https://calendar.google.com/calendar/ical/<id>/public/basic.ics",
