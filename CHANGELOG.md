@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **nodes** 1.6, **files** 1.3 and **msg** 1.2: sysops see links to manage categories, file areas, pending uploads and boards on the pages themselves.
 - **nodes** 1.5: a listing can have up to three categories and shows under each one. Authors and sysops can edit a listing's name, description and categories; stars stay.
 - **sysop** 1.3: add, rename, reorder and delete node categories. `node_categories` in `config.json` is only used to fill the list the first time.
 - Fix forms in MeshChat: fields called name, title and location were never sent, so node names, thread titles, board and file area names, upload titles, plant names and the profile's name and location were lost.

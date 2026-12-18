@@ -7,7 +7,7 @@ Anyone can read; posting needs a registered handle. Composing is a draft
 Reply with quote seeds the draft with the parent's words. Boards are
 managed on the sysop page.
 
-Version: 1.1
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.1"
+VERSION = "1.2"
 KIND = "msg"
 THREADS_PER_PAGE = 10
 POSTS_PER_PAGE = 6
@@ -44,7 +44,7 @@ def boards_view(conn, ident, note=""):
         out.append(ra.link(b["name"], "msg", b=b["id"]) + (ra.dim(flags) if flags else ""))
         out.append(ra.dim("{} thread{}{}  {}".format(n, "" if n == 1 else "s", ", {} new".format(unread) if unread else "",
                                                      b["description"][:60])))
-    return out + [ra.nav()]
+    return out + ra.sysop_links(ident, ("Manage boards", {"v": "boards"})) + [ra.nav()]
 
 
 def board_view(conn, ident, board, page, note=""):
@@ -69,7 +69,8 @@ def board_view(conn, ident, board, page, note=""):
         pager.append(ra.link("< Newer", "msg", b=board["id"], p=page - 1))
     if page < pages:
         pager.append(ra.link("Older >", "msg", b=board["id"], p=page + 1))
-    return out + ["", ra.dim("Page {} of {}".format(page, pages)), ra.nav(*pager, ("Boards", "msg"))]
+    tools = ra.sysop_links(ident, ("Manage this board", {"v": "board", "b": board["id"]}))
+    return out + ["", ra.dim("Page {} of {}".format(page, pages))] + tools + [ra.nav(*pager, ("Boards", "msg"))]
 
 
 def thread_view(conn, ident, thread, page, note=""):

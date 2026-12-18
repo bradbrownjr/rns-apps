@@ -8,7 +8,7 @@ Uploads arrive by LXMF and wait for sysop approval (see sysop page).
 Hidden areas, and every area below one, are shown only to sysops; their
 downloads are limited by NomadNet .allowed lists (bbs.sync_file_acls).
 
-Version: 1.2
+Version: 1.3
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.2"
+VERSION = "1.3"
 PER_PAGE = 8
 
 
@@ -122,11 +122,15 @@ def render():
             pager.append(ra.link("Older >", "files", a=area["id"], p=page + 1))
         if pager:
             out += ["", ra.dim("Page {} of {}".format(page, pages))]
+        out += ra.sysop_links(ident, ("Manage this area", {"v": "area", "f": area["id"]}))
         out.append(ra.nav(*pager, ("Files", "files")))
     else:
         if not subs:
             out.append("No file areas yet.")
-        out += [""] + upload_help(ra.identity(), note) + [ra.nav()]
+        pending = conn.execute("SELECT COUNT(*) FROM uploads WHERE status='pending'").fetchone()[0]
+        out += [""] + upload_help(ra.identity(), note)
+        out += ra.sysop_links(ident, ("Manage areas", {"v": "areas"}), ("Pending uploads ({})".format(pending), {"v": "pending"}))
+        out.append(ra.nav())
     return "\n".join(out)
 
 

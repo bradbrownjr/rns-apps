@@ -9,7 +9,7 @@ micron. The page gets no stdin, and its environment holds only PATH plus:
     field_<name>      submitted form fields
     var_<name>        link variables
 
-Version: 1.11
+Version: 1.12
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -33,7 +33,7 @@ import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-VERSION = "1.11"
+VERSION = "1.12"
 
 # NomadNet passes no environment beyond PATH, so these defaults are what the
 # container uses. The env overrides exist for running pages locally.
@@ -576,6 +576,14 @@ def handle_reserved_for(handle):
 
 def sysop_badge(ident):
     return color(" [sysop]", C_OK) if is_sysop(ident) else ""
+
+
+def sysop_links(ident, *links):
+    """Shortcuts to sysop.mu for sysops, as page lines; [] for everyone else.
+    links: (label, {link variables}). sysop.mu checks the identity itself."""
+    if not is_sysop(ident):
+        return []
+    return ["", dim("Sysop: ") + "  ".join(link(label, "sysop", **v) for label, v in links)]
 
 
 def save_profile(ident, handle, name="", callsign="", location=""):

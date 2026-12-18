@@ -12,7 +12,7 @@ A listing has one to three categories (bbs.db node_categories, managed by
 sysops on the Sysop page) and shows under each. Authors can edit or delete
 their own entries (a muted author can't edit); sysops can edit or delete any.
 
-Version: 1.5
+Version: 1.6
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.5"
+VERSION = "1.6"
 PAGE = "nodes"
 PER_PAGE = 10
 ADD_INTERVAL = 60          # seconds between new entries per identity
@@ -276,6 +276,7 @@ def home_view(conn, ident, note=()):
     out.append("")
     for cat in bbs.node_categories(conn):
         out.append("{} {}".format(ra.link(cat["name"], PAGE, v="cat", c=cat["id"]), ra.dim("({})".format(cat["n"]))))
+    out += ra.sysop_links(ident, ("Manage categories", {"v": "cats"}))
     out += ["", ra.heading("Most starred", 2)]
     top = entries(conn, ident, limit=5)
     if not top:
@@ -290,7 +291,7 @@ def home_view(conn, ident, note=()):
     return "\n".join(out + ["", "  ".join(links), ra.nav()])
 
 
-def list_view(conn, ident, title, view, where, params, extra, empty, note=()):
+def list_view(conn, ident, title, view, where, params, extra, empty, note=(), tools=()):
     total = count(conn, where, params)
     pages = max((total + PER_PAGE - 1) // PER_PAGE, 1)
     page = min(max(ra.int_var("p", 1), 1), pages)
@@ -302,6 +303,7 @@ def list_view(conn, ident, title, view, where, params, extra, empty, note=()):
     for r in rows:
         out += entry_lines(r, ident, back)
     out += ["", ra.dim("{} entr{}, page {} of {}".format(total, "y" if total == 1 else "ies", page, pages))]
+    out += tools
     nav = pager(view, page, pages, **extra) + [("Directory", PAGE)]
     return "\n".join(out + [ra.nav(*nav)])
 
@@ -498,7 +500,8 @@ def render():
             return home_view(conn, ident, note_line(False, "No such category."))
         where = "n.id IN (SELECT node_id FROM node_category_links WHERE category_id=?)"
         return list_view(conn, ident, cat["name"], "cat", where, (cat["id"],), {"c": cat["id"]},
-                         "Nothing in this category yet. " + ra.link("Add one", PAGE, v="add", c=cat["id"]))
+                         "Nothing in this category yet. " + ra.link("Add one", PAGE, v="add", c=cat["id"]),
+                         tools=ra.sysop_links(ident, ("Manage this category", {"v": "cat", "g": cat["id"]})))
 
     if view == "mine":
         if not ident:

@@ -343,5 +343,22 @@ class CheckboxParserTests(NodeTests):
         self.assertTrue(got[0][3].startswith("a'b"))
 
 
+class SysopShortcutTests(base.ClickMixin, base.DataDirTest):
+    def test_only_sysops_see_them_and_they_open_the_right_page(self):
+        area = self.conn.execute("INSERT INTO file_areas (name) VALUES ('Pub')").lastrowid
+        cases = [('nodes', {}, 'Manage categories', 'New category'),
+                 ('nodes', {'v': 'cat', 'c': 1}, 'Manage this category', 'Delete category'),
+                 ('msg', {}, 'Manage boards', 'Create board'),
+                 ('msg', {'b': 1}, 'Manage this board', 'Hidden from non-sysops'),
+                 ('files', {}, 'Manage areas', 'Create area'),
+                 ('files', {}, 'Pending uploads (0)', 'Nothing waiting'),
+                 ('files', {'a': area}, 'Manage this area', 'Hidden from non-sysops')]
+        for page, variables, label, expected in cases:
+            with self.subTest(label):
+                self.assertIn(expected, self.click(self.page(page, base.SYSOP, **variables), label, base.SYSOP))
+                for ident in (base.ALICE, None):
+                    self.assertNotIn('Sysop:', self.page(page, ident, **variables))
+
+
 if __name__ == '__main__':
     unittest.main()
