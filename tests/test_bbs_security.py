@@ -207,11 +207,23 @@ class FollowLinksTests(DataDirTest):
     """Uses the links the pages print, as a client would, so a link missing
     its token (or a page checking the wrong one) fails here."""
 
+    # our field names that are properties of document or a form in Chrome
+    DROPPED = ('name', 'title', 'location')
+
     def click(self, out, label, ident, **fields):
         for text, page, rest in re.findall(r"`\[([^`\]]*)`:/page/(\w[\w-]*)\.mu`?([^\]]*)\]", out):
             if text.strip() == label:
                 pairs = dict(x.split('=', 1) for x in re.split(r"[|`]", rest) if '=' in x)
-                return self.page(page, ident, **pairs, **{'field_' + k: v for k, v in fields.items()})
+                # Like MeshChat: send a field only if the link asks for it and
+                # the page has an input whose name DOMPurify keeps.
+                inputs = [n for n in re.findall(r"`<\d+\|([^`]+)`", out) if n not in self.DROPPED]
+                sent = {}
+                for k, v in fields.items():
+                    name = ra.FIELD_PREFIX + k
+                    self.assertIn(name, re.split(r"[|`]", rest))
+                    if name in inputs:
+                        sent['field_' + name] = v
+                return self.page(page, ident, **pairs, **sent)
         self.fail("no link '{}' in:\n{}".format(label, out))
 
     def count(self, table):
@@ -236,6 +248,11 @@ class FollowLinksTests(DataDirTest):
         self.click(self.page('msg', ALICE, a='del', t=tid, r=pid), 'Yes, delete it', ALICE)
         self.assertEqual(self.conn.execute("SELECT deleted FROM posts").fetchone()[0], 1)
 
+    def test_profile_name_and_location(self):
+        self.click(self.page('register', ALICE), 'Save', ALICE, handle='Alice', name='Alice A', location='Maine')
+        rec = ra.profile(ALICE)
+        self.assertEqual((rec['name'], rec['location']), ('Alice A', 'Maine'))
+
     def test_wall(self):
         self.click(self.page('wall', ALICE), 'Post', ALICE, message='hi all')
         mid = ra.load_json(ra.data_path('wall.json'), {})['messages'][0]['id']
@@ -258,6 +275,7 @@ class FollowLinksTests(DataDirTest):
         add = self.page('nodes', ALICE, v='add', c='BBS')
         self.click(add, 'Add to directory', ALICE, addr='e' * 32, name='Example')
         self.assertEqual(self.count('nodes'), 1)
+        self.assertEqual(self.conn.execute("SELECT name FROM nodes").fetchone()[0], 'Example')
         nid = self.conn.execute("SELECT id FROM nodes").fetchone()[0]
         self.page('nodes', BOB, v='entry', a='star', id=nid)
         self.assertEqual(self.count('node_stars'), 1)

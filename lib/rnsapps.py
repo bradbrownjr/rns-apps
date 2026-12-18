@@ -9,7 +9,7 @@ micron. The page gets no stdin, and its environment holds only PATH plus:
     field_<name>      submitted form fields
     var_<name>        link variables
 
-Version: 1.9
+Version: 1.10
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -33,7 +33,7 @@ import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-VERSION = "1.9"
+VERSION = "1.10"
 
 # NomadNet passes no environment beyond PATH, so these defaults are what the
 # container uses. The env overrides exist for running pages locally.
@@ -76,8 +76,12 @@ def var(name, default=""):
 
 
 def field(name, default=""):
-    """Form field. input_field() shows '>' as FIELD_GT, so turn it back."""
-    return os.environ.get("field_" + name, default).replace(FIELD_GT, ">").strip()
+    """Form field. input_field() shows '>' as FIELD_GT, so turn it back.
+    The plain name is read too, for hand-built requests and older pages."""
+    value = os.environ.get("field_" + FIELD_PREFIX + name)
+    if value is None:
+        value = os.environ.get("field_" + name, default)
+    return value.replace(FIELD_GT, ">").strip()
 
 
 def arg(name, default=""):
@@ -100,6 +104,11 @@ LINE_MARKUP = "#-<>"
 # Field values end at the first '>' and cannot escape it, so input_field()
 # shows '>' as this lookalike and field() turns it back.
 FIELD_GT = "\u203a"  # ›
+# MeshChat cleans pages with DOMPurify, which removes an input's name when it
+# matches a property of document or of a form (SANITIZE_DOM), and MeshChat then
+# leaves that field out of the request. Plain "name", "title" and "location"
+# are lost that way, so every field name gets this prefix on the page.
+FIELD_PREFIX = "f_"
 # Link labels end at the first ']', split on backticks and show backslashes
 # as typed, so they get lookalikes instead of escapes.
 _LABEL_CHARS = str.maketrans({"[": "(", "]": ")", "`": "'", "\r": " ", "\n": " "})
@@ -161,9 +170,10 @@ def link(label, page, **variables):
 
 
 def submit(label, page, fields="*", **variables):
-    """Link that submits form fields (all by default) plus link variables."""
+    """Link that submits form fields (all by default) plus link variables.
+    fields: names as given to input_field(), joined with |."""
     path = page if page.startswith("/") else "/page/{}.mu".format(page)
-    parts = [fields] if fields else []
+    parts = [f if f == "*" else FIELD_PREFIX + f for f in fields.split("|") if f]
     parts += link_vars(variables)
     return "`B357`F{}`[ {} `:{}`{}]`f`b".format("fff", link_label(label), path, "|".join(parts))
 
@@ -172,7 +182,7 @@ def input_field(name, width=40, value=""):
     """Text field. Both parsers take the value raw up to the first '>', so
     it is not escaped; '>' becomes FIELD_GT and newlines become spaces."""
     value = str(value).replace("\r", " ").replace("\n", " ").replace(">", FIELD_GT)
-    return "`B333`<{}|{}`{}>`b".format(width, name, value)
+    return "`B333`<{}|{}`{}>`b".format(width, FIELD_PREFIX + name, value)
 
 
 def quote(value):

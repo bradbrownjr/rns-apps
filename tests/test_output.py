@@ -185,19 +185,19 @@ class EscapeTests(EnvTestCase):
 
     def test_submit_variables_are_encoded(self):
         out = ra.submit("Go", "nodes", "addr|name", c="News & Weather|x=y")
-        self.assertIn("`addr|name|c=News%20%26%20Weather%7Cx%3Dy]", out)
+        self.assertIn("`f_addr|f_name|c=News%20%26%20Weather%7Cx%3Dy]", out)
 
     def test_field_values_round_trip_without_doubling(self):
         value = "C:\\temp > out `x`"
         markup = ra.input_field("name", 30, value)
-        data = re.search(r"`<30\|name`([^>]*)>", markup).group(1)
+        data = re.search(r"`<30\|f_name`([^>]*)>", markup).group(1)
         self.assertNotIn(">", data)
         self.assertIn("C:\\temp", data)
         # Shown and saved again and again, the value stays the same.
         for _ in range(3):
             os.environ["field_name"] = data
             self.assertEqual(ra.field("name"), value)
-            data = re.search(r"`<30\|name`([^>]*)>", ra.input_field("name", 30, ra.field("name"))).group(1)
+            data = re.search(r"`<30\|f_name`([^>]*)>", ra.input_field("name", 30, ra.field("name"))).group(1)
 
     def test_page_color_headers_cannot_be_injected(self):
         for text in ("#!bg=f00", "x #!fg=000"):
@@ -285,7 +285,7 @@ class NomadNetParserTests(EnvTestCase):
         value = "C:\\temp > out `x` & <y>"
         rows = nn_rows(ra.input_field("loc", 40, value))
         (name, edit_text), = rows[0]["fields"]
-        self.assertEqual(name, "loc")
+        self.assertEqual(name, "f_loc")
         os.environ["field_loc"] = edit_text
         self.assertEqual(ra.field("loc"), value)
 

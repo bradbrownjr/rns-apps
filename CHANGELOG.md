@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix forms in MeshChat: fields called name, title and location were never sent, so node names, thread titles, board and file area names, upload titles, plant names and the profile's name and location were lost.
 - **nodes** 1.4: adding a node with the name left blank works when its announced name is over 40 characters.
 
 Security release. Links that change something now carry a token, so a page on

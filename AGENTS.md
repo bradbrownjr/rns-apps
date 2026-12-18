@@ -93,6 +93,9 @@ use `ra.device_identity()` only when the physical device matters.
 - **ALWAYS** escape untrusted text with `ra.esc()` (backtick and backslash are
   micron control characters). Wrap fetched preformatted text in `ra.literal()`.
   `ra.esc()` output is also safe at the start of a line (`#`, `-`, `<`, `>`).
+- **ALWAYS** build forms with `ra.input_field`, `ra.submit` and `ra.field`. They
+  prefix field names, because MeshChat drops fields called `name`, `title`,
+  `location` and others.
 - **NEVER** pass `ra.esc()` output to `ra.link`, `ra.submit` or
   `ra.input_field`. Link labels and field values can't be escaped in micron:
   `ra.link` swaps brackets and backticks for lookalikes, `ra.input_field` shows `>` as `›`
