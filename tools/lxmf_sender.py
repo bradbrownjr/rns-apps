@@ -34,7 +34,10 @@ recorded in bbs.db (node_seen) for the NODES directory's "last heard" and
 "recently heard" views. Writes are batched once a minute; entries not heard
 for 30 days are pruned.
 
-Version: 1.7
+Stats: tools/gateway_stats.py refreshes the STATS page's numbers every 5
+minutes, in its own thread.
+
+Version: 1.8
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -49,7 +52,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.7"
+VERSION = "1.8"
 RNS_DIR = os.environ.get("RNS_DIR", "/data/reticulum")
 LXMF_DIR = os.environ.get("LXMF_DIR", "/data/lxmf")
 APPS_DIR = os.environ.get("APPS_DIR", "/data/apps")
@@ -444,6 +447,8 @@ def main():
     RNS.Reticulum(configdir=RNS_DIR, loglevel=RNS.LOG_ERROR)
     nodes = NodeAnnounces()
     RNS.Transport.register_announce_handler(nodes)
+    import gateway_stats
+    stats = gateway_stats.Collector(RNS, log)
     os.makedirs(LXMF_DIR, exist_ok=True)
     id_path = os.path.join(LXMF_DIR, "identity")
     if os.path.exists(id_path):
@@ -485,6 +490,7 @@ def main():
         send_notices(router, source, RNS, LXMF, notices, backoff)
         maybe_backup(cfg)
         nodes.flush()
+        stats.tick()
         for path in sorted(glob.glob(os.path.join(APPS_DIR, "forms_outbox", "*.json"))):
             rec = load(path)
             if not rec:

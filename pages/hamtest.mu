@@ -13,7 +13,7 @@ score per class recorded under their handle.
 
 Pools: NCVEC question pools, data/question_pools/*.json.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -26,10 +26,11 @@ from collections import defaultdict
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 LOCATOR = "https://www.arrl.org/find-an-amateur-radio-license-exam-session"
 SCORES = "hamtest_scores.json"
 PRACTICE_N = 10
+RECORD_INTERVAL = 60  # seconds between recorded scores per identity
 LETTERS = "ABCD"
 
 LEVELS = {
@@ -93,16 +94,25 @@ def menu():
 
 
 def record(ident, level, seed, score):
+    """Store a best score. Returns True if saved or already saved (page
+    reload), False if the identity recorded another score under
+    RECORD_INTERVAL seconds ago."""
     spec = LEVELS[level]
     with ra.locked("hamtest"):
         data = ra.load_json(ra.data_path(SCORES), {})
-        rec = data.setdefault(ident, {}).setdefault(spec["name"], {"best": 0, "attempts": 0, "last_seed": None})
-        if rec["last_seed"] == seed:  # page reload
-            return
+        mine = data.setdefault(ident, {})
+        rec = mine.get(spec["name"])
+        if rec and rec.get("last_seed") == seed:  # page reload
+            return True
+        if time.time() - mine.get("_last_at", 0) < RECORD_INTERVAL:
+            return False
+        rec = mine.setdefault(spec["name"], {"best": 0, "attempts": 0, "last_seed": None})
         rec["attempts"] += 1
         rec["best"] = max(rec["best"], score)
         rec["last_seed"] = seed
+        mine["_last_at"] = time.time()
         ra.save_json(ra.data_path(SCORES), data)
+    return True
 
 
 def feedback(prev, letter):
@@ -131,8 +141,8 @@ def finish(level, mode, seed, qs, picks):
         else:
             out += [ra.color("Not yet - {} more correct needed.".format(spec["pass"] - score), ra.C_WARN), ""]
         ident = ra.identity()
-        if ident:
-            record(ident, level, seed, score)
+        if ident and not record(ident, level, seed, score):
+            out += [ra.dim("Score not saved: one saved exam per {} seconds.".format(RECORD_INTERVAL)), ""]
     missed = [(q, p) for q, p in zip(qs, picks) if LETTERS.index(p) != q["right"]]
     if missed:
         out.append(ra.heading("Missed", 2))

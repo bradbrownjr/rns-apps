@@ -5,7 +5,7 @@ Astrobotany's garden and plant care, adapted for NomadNet.
 Based on Astrobotany by Michael Lazar and Botany by Jacob Funke. Their ISC
 license and original artwork are in data/astrobotany/LICENSE and art.json.
 
-Version: 1.5
+Version: 1.6
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -23,7 +23,7 @@ import rnsapps as ra  # noqa: E402
 import astro_extra as extra  # noqa: E402
 import astro_art  # noqa: E402
 
-VERSION = "1.5"
+VERSION = "1.6"
 STATE_FILE = "astrobotany.json"
 DAY = 86400
 INTERVAL = 2
@@ -207,7 +207,9 @@ def render():
     ident = ra.identity()
     action, target = ra.arg("action"), ra.arg("plant")
     out = [ra.heading("Astrobotany")]
-    if action:
+    if action and ident and not ra.token_ok("astro-" + action):
+        out += [ra.color(ra.TOKEN_EXPIRED, ra.C_WARN), ""]
+    elif action:
         if action in ("plant", "water", "fertilize", "shake", "buy", "harvest"):
             ok, note = act(ident, action, target)
         else:
@@ -242,19 +244,19 @@ def render():
             player = players.get(ident, {})
             out.append(ra.dim("Your coins: {}  Fertilizer: {}".format(player.get("coins", 0), player.get("fertilizer", 0))))
             if not plant.get("dead"):
-                out.append("  ".join([ra.link("Water", "astro", action="water", plant=target), ra.link("Fertilize", "astro", action="fertilize", plant=target)]))
+                out.append("  ".join([ra.link("Water", "astro", action="water", **ra.token_vars("astro-water"), plant=target), ra.link("Fertilize", "astro", action="fertilize", **ra.token_vars("astro-fertilize"), plant=target)]))
                 if stage(plant) == 4:
-                    out.append(ra.link("Pick a petal", "astro", action="petal", plant=target))
+                    out.append(ra.link("Pick a petal", "astro", action="petal", **ra.token_vars("astro-petal"), plant=target))
             if target != ident:
                 out.append(ra.link("Send a postcard", "astro", view="compose", to=target))
             if target == ident:
                 out.append(ra.link("Name plant", "astro", view="rename"))
                 if not plant.get("dead") and not festive and extra.count(player, "christmas cheer"):
-                    out.append(ra.link("Apply Christmas cheer", "astro", action="cheer", plant=ident))
+                    out.append(ra.link("Apply Christmas cheer", "astro", action="cheer", **ra.token_vars("astro-cheer"), plant=ident))
                 if not plant.get("dead"):
-                    out.append("  ".join([ra.link("Shake for coins", "astro", action="shake"), ra.link("Buy fertilizer (75)", "astro", action="buy")]))
+                    out.append("  ".join([ra.link("Shake for coins", "astro", action="shake", **ra.token_vars("astro-shake")), ra.link("Buy fertilizer (75)", "astro", action="buy", **ra.token_vars("astro-buy"))]))
                 if plant.get("dead") or stage(plant) == 5:
-                    out += ["", "Replace this plant with a new seed?", ra.link("Yes, start again", "astro", action="harvest", ok=1)]
+                    out += ["", "Replace this plant with a new seed?", ra.link("Yes, start again", "astro", action="harvest", **ra.token_vars("astro-harvest"), ok=1)]
         else:
             out.append(ra.dim("Start a plant to tend the garden."))
         garden = ra.link("Garden", "astro", ink=extra.art_mode(ident, data))
@@ -262,10 +264,10 @@ def render():
         return "\n".join(out + [ra.nav(garden)])
     out += ["Grow a plant and visit the community garden.", ""]
     if registered:
-        out.append(ra.link("Your plant", "astro", plant=ident) if ident in plants else ra.link("Start a plant", "astro", action="plant"))
+        out.append(ra.link("Your plant", "astro", plant=ident) if ident in plants else ra.link("Start a plant", "astro", action="plant", **ra.token_vars("astro-plant")))
         date = datetime.fromtimestamp(now, timezone.utc)
         if ident in plants and date.month == 12 and date.day >= 20 and players.get(ident, {}).get("holiday_gift_year") != date.year:
-            out.append(ra.link("Claim holiday gift", "astro", action="holiday_gift"))
+            out.append(ra.link("Claim holiday gift", "astro", action="holiday_gift", **ra.token_vars("astro-holiday_gift")))
     else:
         out += [ra.dim("Identify and register a handle to play."), ra.link("Register", "register")]
     out += ["", "  ".join(ra.link(label, "astro", view=view, ink=extra.art_mode(ident, data)) for label, view in (("Store", "store"), ("Inventory", "inventory"), ("Pond", "pond"))),

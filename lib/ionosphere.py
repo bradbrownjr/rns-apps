@@ -18,7 +18,7 @@ Limitations:
 - No multi-hop optimization
 
 Author: Brad Brown KC1JMH
-Version: 1.4
+Version: 1.5
 Date: January 2026
 """
 
@@ -46,8 +46,19 @@ EARTH_RADIUS_KM = 6371.0
 # F2 layer height (km) - simplified constant
 F2_HEIGHT_KM = 300.0
 
+VERSION = "1.5"
 
-def estimate_muf(ssn, distance_km, lat_mid, hour_utc, month=None):
+# Longest single F2 hop the model assumes (km). Beyond this the oblique
+# factor stays at its single-hop maximum so MUF has no jump at hop changes.
+MAX_HOP_KM = 2500.0
+
+
+def local_solar_hour(hour_utc, lon):
+    """Local mean solar hour (0-24) at longitude lon (degrees east)."""
+    return (hour_utc + lon / 15.0) % 24
+
+
+def estimate_muf(ssn, distance_km, lat_mid, hour_utc, month=None, lon_mid=0.0):
     """
     Estimate Maximum Usable Frequency (MUF) for a path.
     
@@ -62,6 +73,7 @@ def estimate_muf(ssn, distance_km, lat_mid, hour_utc, month=None):
         lat_mid: Latitude of path midpoint
         hour_utc: UTC hour (0-23)
         month: Month (1-12), defaults to current
+        lon_mid: Longitude of path midpoint (degrees east), for local time
         
     Returns:
         Estimated MUF in MHz
@@ -89,8 +101,7 @@ def estimate_muf(ssn, distance_km, lat_mid, hour_utc, month=None):
     # Step 3: Time of day adjustment
     # F2 peaks in early afternoon local time (around 13:00-15:00 local)
     # Minimum at night but doesn't go to zero
-    local_noon_offset = lat_mid / 15.0  # Rough longitude->time approximation
-    local_hour = (hour_utc - local_noon_offset) % 24
+    local_hour = local_solar_hour(hour_utc, lon_mid)
     
     # Diurnal variation: peaks around 14:00 local, minimum ~0.4 at night
     if 6 <= local_hour <= 18:
@@ -117,15 +128,15 @@ def estimate_muf(ssn, distance_km, lat_mid, hour_utc, month=None):
     # MUF = foF2 * sec(theta) where theta is elevation angle
     # For oblique incidence, MUF can be 2-4x the critical frequency
     
-    num_hops = estimate_hops(distance_km)
-    hop_distance = distance_km / num_hops
+    # Oblique factor rises with the longest hop. A path longer than one hop
+    # is limited by its per-hop geometry, so the distance is capped at
+    # MAX_HOP_KM; that keeps the factor continuous (no jump where the hop
+    # count changes). Continuous at 500 km too: 1.0 -> 1.75 over 0-500 km,
+    # then 1.75 -> 2.75 over 500-2500 km.
+    hop_distance = min(distance_km, MAX_HOP_KM)
     
-    # Oblique factor increases with hop distance
-    # Short paths (NVIS): factor ~1.0
-    # Medium paths: factor ~2.5-3.0
-    # Long paths: factor ~3.0-3.5
     if hop_distance < 500:
-        oblique_factor = 1.0 + (hop_distance / 1000.0)  # NVIS region
+        oblique_factor = 1.0 + 0.75 * (hop_distance / 500.0)  # NVIS region
     else:
         oblique_factor = 1.5 + (hop_distance / 2000.0)
     oblique_factor = min(oblique_factor, 3.5)  # Cap at realistic value
@@ -224,42 +235,75 @@ def estimate_reliability(freq_mhz, muf, distance_km, kindex=3):
     return max(0, min(100, base_rel))
 
 
-def estimate_best_hours(freq_mhz, ssn, lat_mid, month=None):
+def estimate_hour_blocks(freq_mhz, ssn, lat_mid, month=None, distance_km=2000,
+                         lon_mid=0.0):
     """
-    Estimate best UTC hours for a frequency.
+    Usable UTC hour blocks for a frequency on the given path.
+
+    Each block is (start, end) with end inclusive; end < start means the
+    block wraps past midnight (22, 3 = 22,23,00,01,02,03 UTC). Returns
+    [(0, 24)] when every hour is usable and [] when none is.
+    """
+    if month is None:
+        month = datetime.now(timezone.utc).month
+
+    usable = []
+    for hour in range(24):
+        muf = estimate_muf(ssn, distance_km, lat_mid, hour, month, lon_mid)
+        usable.append(freq_mhz <= muf * 0.95)
+
+    if all(usable):
+        return [(0, 24)]
+    blocks = []
+    for hour in range(24):
+        if usable[hour] and not usable[(hour - 1) % 24]:
+            end = hour
+            while usable[(end + 1) % 24]:
+                end += 1
+            blocks.append((hour, end % 24, end - hour + 1))
+    return [(b[0], b[1]) for b in blocks]
+
+
+def estimate_best_hours(freq_mhz, ssn, lat_mid, month=None, distance_km=2000,
+                        lon_mid=0.0):
+    """
+    Estimate best UTC hours for a frequency (the longest usable block).
     
     Args:
         freq_mhz: Operating frequency
         ssn: Sunspot number
         lat_mid: Path midpoint latitude
         month: Month (1-12)
+        distance_km: Path length (default 2000 km, a typical path)
+        lon_mid: Path midpoint longitude (degrees east)
         
     Returns:
-        Tuple (start_hour, end_hour) or None if band closed
+        Tuple (start_hour, end_hour) or None if band closed. end is
+        inclusive and may be less than start when the window wraps past
+        midnight; (0, 24) means all day.
     """
-    if month is None:
-        month = datetime.now(timezone.utc).month
-    
-    # Check MUF at various hours
-    usable_hours = []
-    for hour in range(24):
-        muf = estimate_muf(ssn, 2000, lat_mid, hour, month)  # Use typical distance
-        if freq_mhz <= muf * 0.95:
-            usable_hours.append(hour)
-    
-    if not usable_hours:
+    blocks = estimate_hour_blocks(freq_mhz, ssn, lat_mid, month, distance_km, lon_mid)
+    if not blocks:
         return None
-    
-    # Find contiguous ranges
-    if len(usable_hours) == 24:
-        return (0, 24)  # All day
-    
-    # Find the longest contiguous block
-    # Simple approach: return first and last usable hour
-    return (min(usable_hours), max(usable_hours))
+    if blocks[0] == (0, 24):
+        return blocks[0]
+    return max(blocks, key=lambda b: (b[1] - b[0]) % 24)
 
 
-def predict_bands(distance_km, lat_mid, ssn, kindex=3, hour_utc=None, month=None):
+def format_hour_blocks(blocks):
+    """Text for hour blocks: 'All day', or '22-03, 09-14 UTC' (two longest)."""
+    if not blocks:
+        return "Closed"
+    if blocks[0] == (0, 24):
+        return "All day"
+    if len(blocks) > 2:
+        blocks = sorted(blocks, key=lambda b: -((b[1] - b[0]) % 24))[:2]
+        blocks.sort()
+    return "{} UTC".format(", ".join("{:02d}-{:02d}".format(b[0], b[1]) for b in blocks))
+
+
+def predict_bands(distance_km, lat_mid, ssn, kindex=3, hour_utc=None, month=None,
+                  lon_mid=0.0):
     """
     Predict propagation for all HF bands.
     
@@ -270,6 +314,7 @@ def predict_bands(distance_km, lat_mid, ssn, kindex=3, hour_utc=None, month=None
         kindex: Geomagnetic K-index
         hour_utc: UTC hour (defaults to current)
         month: Month (defaults to current)
+        lon_mid: Path midpoint longitude (degrees east), for local time
         
     Returns:
         List of dicts with band predictions
@@ -280,7 +325,7 @@ def predict_bands(distance_km, lat_mid, ssn, kindex=3, hour_utc=None, month=None
         month = datetime.now(timezone.utc).month
     
     # Calculate MUF for this path
-    muf = estimate_muf(ssn, distance_km, lat_mid, hour_utc, month)
+    muf = estimate_muf(ssn, distance_km, lat_mid, hour_utc, month, lon_mid)
     
     predictions = []
     
@@ -295,17 +340,13 @@ def predict_bands(distance_km, lat_mid, ssn, kindex=3, hour_utc=None, month=None
         rel = estimate_reliability(freq, muf, distance_km, kindex)
         
         # Estimate best hours
-        best_hours = estimate_best_hours(freq, ssn, lat_mid, month)
+        blocks = estimate_hour_blocks(freq, ssn, lat_mid, month, distance_km, lon_mid)
         
         # Format best hours string
-        if best_hours is None:
-            hours_str = "Closed"
+        hours_str = format_hour_blocks(blocks)
+        if not blocks:
             rel = 0
             muf_pct = 0
-        elif best_hours[0] == 0 and best_hours[1] == 24:
-            hours_str = "All day"
-        else:
-            hours_str = "{:02d}-{:02d} UTC".format(best_hours[0], best_hours[1])
         
         # Determine reliability label
         if rel >= 80:

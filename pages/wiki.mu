@@ -4,7 +4,7 @@ Wikipedia browser (port of bpq-apps wiki.py): search and read Wikipedia and
 its sister projects with the MediaWiki API. Articles are plain text, cached
 for a day, paged by character count, and end with links to related articles.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import htmltext  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 CHUNK = 2000
 TTL = 86400
 SITES = [
@@ -95,7 +95,11 @@ def render():
         if ra.var("r"):
             title = random_title(host)
         if title:
-            art, ts, stale = ra.cached("wiki_{}_{}".format(site, title.lower()), TTL, lambda: article(host, title))
+            # Exact title: MediaWiki titles are case-sensitive after the first letter.
+            res = ra.cached("wiki_{}_{}".format(site, title), TTL, lambda: article(host, title))
+            art, ts, stale = res
+            if res.failed and art is None:
+                return "\n".join(out + [ra.color("Wikipedia is unreachable right now and that page isn't cached.", ra.C_WARN), ra.nav()])
             if art is None:
                 return "\n".join(out + ["No such article: {}".format(ra.bold(title)), ra.nav()])
             text, o = art["text"], ra.int_var("o", 0)
@@ -117,7 +121,10 @@ def render():
             out.append(ra.dim("{} - text available under CC BY-SA".format(host)))
             return "\n".join(out + [ra.nav()])
         if query:
-            results, ts, stale = ra.cached("wikisearch_{}_{}".format(site, query.lower()), 3600, lambda: search(host, query))
+            res = ra.cached("wikisearch_{}_{}".format(site, query.lower()), 3600, lambda: search(host, query))
+            results = res.data
+            if res.failed and results is None:
+                return "\n".join(out + [ra.color("Wikipedia is unreachable right now and that search isn't cached.", ra.C_WARN), ra.nav()])
             if not results:
                 return "\n".join(out + ["No results for {}.".format(ra.bold(query)), ra.nav()])
             for r in results:

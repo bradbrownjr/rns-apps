@@ -1,6 +1,6 @@
 """Additional Astrobotany features for the NomadNet port.
 
-Version: 1.3
+Version: 1.4
 Author: Brad Brown Jr (KC1JMH)
 
 Adapted from Astrobotany by Michael Lazar and Botany by Jacob Funke.
@@ -20,7 +20,7 @@ import bbs
 import astro_art
 import rnsapps as ra
 
-VERSION = "1.3"
+VERSION = "1.4"
 DAY = 86400
 FILE = "astrobotany.json"
 COLORS = ("red", "orange", "yellow", "green", "blue", "indigo", "violet", "white", "black", "gold")
@@ -78,7 +78,7 @@ def art_option(ident, data, target=''):
     label = 'B&W (less data)' if mode == 'color' else 'Use color'
     args = {'plant': target} if target else {}
     if ident and ra.handle_for(ident):
-        args.update(action='display', mode=new_mode)
+        args.update(ra.token_vars('astro-display'), action='display', mode=new_mode)
     else:
         args['ink'] = new_mode
     return ra.dim('Art: {}  '.format('color' if mode == 'color' else 'B&W')) + ra.link(label, 'astro', **args)
@@ -344,10 +344,10 @@ def view(which, ident, data, now, current, stage):
     if which == 'store':
         out += [ra.heading('Store', 2), ra.dim('Your coins: {}'.format(player.get('coins', 0))), '']
         for item, price in PRICES.items():
-            out.append(ra.link('Buy ' + item, 'astro', view='store', action='purchase', item=ra.quote(item)) + ra.dim('  {} coins'.format(price)))
+            out.append(ra.link('Buy ' + item, 'astro', view='store', action='purchase', **ra.token_vars('astro-purchase'), item=ra.quote(item)) + ra.dim('  {} coins'.format(price)))
         bid, bname, price = daily_badge(now)
         out += ['', ra.dim("Today's badge: {} ({} coins)".format(bname, price)),
-                ra.link('Buy badge', 'astro', view='store', action='purchase', item=ra.quote('badge:' + bid))]
+                ra.link('Buy badge', 'astro', view='store', action='purchase', **ra.token_vars('astro-purchase'), item=ra.quote('badge:' + bid))]
     elif which == 'inventory':
         out += [ra.heading('Inventory', 2), ra.dim('Coins: {}  Karma: {}'.format(player.get('coins', 0), player.get('karma', 0))),
                 'Fertilizer: {}'.format(player.get('fertilizer', 0))]
@@ -355,14 +355,14 @@ def view(which, ident, data, now, current, stage):
             label = badge_name(item[6:]) if item.startswith('badge:') else item
             out.append(ra.esc(label) + ': ' + str(quantity))
             if item.startswith('badge:') and badge_name(item[6:]):
-                out.append(ra.link('Wear ' + label, 'astro', view='inventory', action='equip', item=ra.quote(item)))
+                out.append(ra.link('Wear ' + label, 'astro', view='inventory', action='equip', **ra.token_vars('astro-equip'), item=ra.quote(item)))
         if player.get('badge'):
-            out.append(ra.link('Remove badge', 'astro', view='inventory', action='equip'))
+            out.append(ra.link('Remove badge', 'astro', view='inventory', action='equip', **ra.token_vars('astro-equip')))
         out += ['', 'Fence: {}'.format('up' if player.get('fence') else 'down')]
         if player.get('fence'):
-            out += ['Removing the fence destroys it.', ra.link('Remove fence', 'astro', view='inventory', action='fence_off', ok=1)]
+            out += ['Removing the fence destroys it.', ra.link('Remove fence', 'astro', view='inventory', action='fence_off', **ra.token_vars('astro-fence_off'), ok=1)]
         elif count(player, 'fence'):
-            out.append(ra.link('Put up fence', 'astro', view='inventory', action='fence_on'))
+            out.append(ra.link('Put up fence', 'astro', view='inventory', action='fence_on', **ra.token_vars('astro-fence_on')))
     elif which == 'pond':
         color = COLORS[int(now // DAY) % len(COLORS)]
         pond = '   ~~~~~~~~~~\n  ~~~ >< > ~~~\n   ~~~~~~~~~~'
@@ -374,13 +374,13 @@ def view(which, ident, data, now, current, stage):
             for c in COLORS:
                 n = count(player, c + ' petal')
                 if n:
-                    out.append(ra.link('Offer {} {} petals'.format(n, c), 'astro', view='pond', action='tribute', color=c))
+                    out.append(ra.link('Offer {} {} petals'.format(n, c), 'astro', view='pond', action='tribute', **ra.token_vars('astro-tribute'), color=c))
         else:
             out.append(ra.dim('Start a plant to offer petals.'))
     elif which == 'board':
         out += [ra.heading('Garden board', 2)]
         if playing:
-            out += [ra.input_field('message', 40), ra.submit('Post', 'astro', 'message', view='board', action='post'), '']
+            out += [ra.input_field('message', 40), ra.submit('Post', 'astro', 'message', view='board', action='post', **ra.token_vars('astro-post')), '']
         msgs = list(reversed(data.get('board', [])))
         pages = max(1, (len(msgs) + 7) // 8)
         page = min(max(ra.int_var('p', 1), 1), pages)
@@ -390,7 +390,7 @@ def view(which, ident, data, now, current, stage):
             out += [name(msg['author'], players) + ': ' + ra.esc(msg['text'])]
             if ident and (ident == msg['author'] or ra.is_sysop(ident)):
                 if ra.arg('delete') == msg['id']:
-                    out.append(ra.link('Confirm delete', 'astro', view='board', action='delete_post', id=msg['id'], ok=1))
+                    out.append(ra.link('Confirm delete', 'astro', view='board', action='delete_post', **ra.token_vars('astro-delete_post'), id=msg['id'], ok=1))
                 else:
                     out.append(ra.link('Delete', 'astro', view='board', delete=msg['id']))
             out.append('')
@@ -449,13 +449,13 @@ def view(which, ident, data, now, current, stage):
                     ra.dim('Notes: G3 A3 B3 C4 D4 E4 F4 G4 A4 B4 C5 D5 E5'),
                     ra.input_field('notes', 60, ' '.join(song['notes'])),
                     ra.dim('Tempo (60 to 240)'), ra.input_field('tempo', 3, str(song['tempo'])),
-                    ra.submit('Save song', 'astro', 'notes|tempo', view='synth', action='set_song')]
+                    ra.submit('Save song', 'astro', 'notes|tempo', view='synth', action='set_song', **ra.token_vars('astro-set_song'))]
             if player.get('song'):
                 out += ['', ra.link('Download MIDI', '/file/botany/' + song_file(ident)),
                         ra.dim('New downloads can take a few minutes to appear.')]
     elif which == 'rename':
         out += [ra.heading('Name your plant', 2), ra.input_field('name', 30, plants[ident].get('name', '')),
-                ra.submit('Save', 'astro', 'name', action='rename', plant=ident)]
+                ra.submit('Save', 'astro', 'name', action='rename', **ra.token_vars('astro-rename'), plant=ident)]
     elif which == 'mailbox':
         out += [ra.heading('Postcards', 2)]
         cards = [m for m in reversed(data.get('postcards', [])) if m['to'] == ident]
@@ -468,10 +468,10 @@ def view(which, ident, data, now, current, stage):
             if card.get('gift') and not card.get('claimed'):
                 gift = card['gift']
                 label = badge_name(gift[6:]) if gift.startswith('badge:') else gift
-                out += ['Gift: ' + ra.esc(label), ra.link('Claim gift', 'astro', view='mailbox', action='claim', id=card['id'])]
+                out += ['Gift: ' + ra.esc(label), ra.link('Claim gift', 'astro', view='mailbox', action='claim', **ra.token_vars('astro-claim'), id=card['id'])]
             else:
                 if ra.arg('delete') == card['id']:
-                    out.append(ra.link('Confirm delete', 'astro', view='mailbox', action='delete_card', id=card['id'], ok=1))
+                    out.append(ra.link('Confirm delete', 'astro', view='mailbox', action='delete_card', **ra.token_vars('astro-delete_card'), id=card['id'], ok=1))
                 else:
                     out.append(ra.link('Delete', 'astro', view='mailbox', delete=card['id']))
         if page > 1:
@@ -490,7 +490,7 @@ def view(which, ident, data, now, current, stage):
                     ra.input_field('gift', 30), '']
             for card in ('postcard', 'fancy postcard', 'cool postcard', 'romantic postcard'):
                 if count(player, card):
-                    out.append(ra.submit('Send ' + card, 'astro', 'subject|message|gift', action='send_card', to=target, card=ra.quote(card)))
+                    out.append(ra.submit('Send ' + card, 'astro', 'subject|message|gift', action='send_card', **ra.token_vars('astro-send_card'), to=target, card=ra.quote(card)))
             if not any(count(player, c) for c in ('postcard', 'fancy postcard', 'cool postcard', 'romantic postcard')):
                 out.append('Buy a postcard in the store first.')
     return out + [ra.nav(ra.link('Garden', 'astro', ink=art_mode(ident, data)))]

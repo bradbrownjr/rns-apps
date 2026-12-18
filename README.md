@@ -53,6 +53,7 @@ Reticulum page address:
 | NODES | `nodes.mu` | Shared directory of NomadNet nodes and pages: categories, stars, last heard, add from recently heard announces |
 | WWW | `www.mu` | Text web browser: URLs or search words, followable links, public hosts only |
 | About | `about.mu` | Node info |
+| STATS | `stats.mu` | Gateway interfaces, neighbors, announces received (see [Gateway stats](#gateway-stats)) |
 
 Every bpq-apps menu app is ported except AI and BATTLESHIP. Two need node configuration in `config.json`: `repeaterbook_token` (REPEATER) and `forms_deliver_to` (FORMS LXMF delivery).
 
@@ -134,6 +135,26 @@ changes are live on the next request.
 | `GATEWAY_PORT` | `4242` | Its TCP/Backbone port |
 | `ANNOUNCE_INTERVAL` | `360` | Minutes between announces |
 | `PAGE_REFRESH_INTERVAL` | `5` | Minutes between rescans for new page files |
+
+### Gateway stats
+
+STATS always shows announces received and nodes heard. To add the gateway's
+interfaces and neighbors, let this node read the gateway's status:
+
+1. Print the identity to allow:
+   `docker exec rns-apps python3 /opt/rns-apps/tools/gateway_stats.py --identity`
+2. In the gateway's Reticulum config, under `[reticulum]`, add these lines and
+   restart it:
+   ```
+   enable_remote_management = Yes
+   remote_management_allowed = <hash from step 1>
+   ```
+3. Put the gateway's transport instance hash (last lines of `rnstatus` on the
+   gateway) in `config.json` as `gateway_transport_id`.
+
+The allowed identity can read interface status and the path table. It cannot
+change anything. Client addresses are dropped before the stats are saved. The
+key is `/data/gateway-stats/identity`, outside the nightly backup.
 
 ## Writing a page
 

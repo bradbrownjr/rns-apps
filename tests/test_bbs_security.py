@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -200,6 +201,111 @@ class TokenTests(DataDirTest):
         self.assertFalse(os.path.exists(os.path.join(self.data, 'wall.json')))
         self.page('wall', ALICE, action='post', field_message='real', k=self.token('wall-post', ident=ALICE))
         self.assertEqual(len(ra.load_json(os.path.join(self.data, 'wall.json'), {})['messages']), 1)
+
+
+class FollowLinksTests(DataDirTest):
+    """Uses the links the pages print, as a client would, so a link missing
+    its token (or a page checking the wrong one) fails here."""
+
+    def click(self, out, label, ident, **fields):
+        for text, page, rest in re.findall(r"`\[([^`\]]*)`:/page/(\w[\w-]*)\.mu`?([^\]]*)\]", out):
+            if text.strip() == label:
+                pairs = dict(x.split('=', 1) for x in re.split(r"[|`]", rest) if '=' in x)
+                return self.page(page, ident, **pairs, **{'field_' + k: v for k, v in fields.items()})
+        self.fail("no link '{}' in:\n{}".format(label, out))
+
+    def count(self, table):
+        return self.conn.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
+
+    def test_boards(self):
+        out = self.click(self.page('sysop', SYSOP, v='boards'), 'Create board', SYSOP, name='Nets', desc='d')
+        self.assertIn('Board created.', out)
+        bid = self.conn.execute("SELECT id FROM boards WHERE name='Nets'").fetchone()[0]
+        out = self.click(self.page('sysop', SYSOP, v='board', b=bid), 'Hidden from non-sysops', SYSOP)
+        self.assertEqual(self.conn.execute("SELECT hidden FROM boards WHERE id=?", (bid,)).fetchone()[0], 1)
+        out = self.click(self.page('sysop', SYSOP, v='board', b=bid), 'Delete board', SYSOP)
+        self.assertIn('Board deleted.', self.click(out, 'Yes, delete it', SYSOP))
+
+    def test_thread_and_post(self):
+        out = self.page('msg', ALICE, v='compose', a='new', b=1)
+        out = self.click(out, 'Add', ALICE, title='Hello', text='First words')
+        self.assertIn('First words', self.click(out, 'Post', ALICE))
+        tid, pid = self.conn.execute("SELECT thread_id, id FROM posts").fetchone()
+        out = self.click(self.page('msg', SYSOP, t=tid), 'Lock', SYSOP)
+        self.assertEqual(self.conn.execute("SELECT locked FROM threads").fetchone()[0], 1)
+        self.click(self.page('msg', ALICE, a='del', t=tid, r=pid), 'Yes, delete it', ALICE)
+        self.assertEqual(self.conn.execute("SELECT deleted FROM posts").fetchone()[0], 1)
+
+    def test_wall(self):
+        self.click(self.page('wall', ALICE), 'Post', ALICE, message='hi all')
+        mid = ra.load_json(ra.data_path('wall.json'), {})['messages'][0]['id']
+        self.click(self.page('wall', ALICE, action='del', id=mid), 'Yes, delete it', ALICE)
+        self.assertEqual(ra.load_json(ra.data_path('wall.json'), {})['messages'], [])
+
+    def test_register(self):
+        self.click(self.page('register', ALICE), 'Save', ALICE, handle='Alicia')
+        self.assertEqual(ra.handle_for(ALICE), 'Alicia')
+        self.page('register', ALICE, action='clear', ok=1)
+        self.assertEqual(ra.handle_for(ALICE), 'Alicia')
+        code = re.search(r"\w+-\w+-\w+", self.click(self.page('register', ALICE), 'Link another device', ALICE)).group(0)
+        phone = 'd' * 32
+        self.page('register', phone, action='link', field_code=code)
+        self.assertEqual(ra.canonical(phone), phone)
+        self.click(self.page('register', phone), 'Link this device', phone, code=code)
+        self.assertEqual(ra.canonical(phone), ALICE)
+
+    def test_nodes(self):
+        add = self.page('nodes', ALICE, v='add', c='BBS')
+        self.click(add, 'Add to directory', ALICE, addr='e' * 32, name='Example')
+        self.assertEqual(self.count('nodes'), 1)
+        nid = self.conn.execute("SELECT id FROM nodes").fetchone()[0]
+        self.page('nodes', BOB, v='entry', a='star', id=nid)
+        self.assertEqual(self.count('node_stars'), 1)
+        out = self.click(self.page('nodes', BOB, v='entry', id=nid), 'Star it', BOB)
+        self.assertEqual(self.count('node_stars'), 2)
+        self.click(out, 'Unstar', BOB)
+        self.assertEqual(self.count('node_stars'), 1)
+        out = self.click(self.page('nodes', ALICE, v='entry', id=nid), 'Delete', ALICE)
+        self.click(out, 'Yes, delete', ALICE)
+        self.assertEqual(self.count('nodes'), 0)
+
+    def test_antenna(self):
+        def entries():
+            return ra.load_json(ra.data_path('antenna_db.json'), {'antennas': []})['antennas']
+        self.page('antenna', ALICE, v='add', act='save', field_brand='Forged')
+        self.assertEqual(entries(), [])
+        self.assertIn('Added as', self.click(self.page('antenna', ALICE, v='add'), 'Add', ALICE, brand='Whip'))
+        before = len(entries())
+        eid = entries()[-1]['id']
+        self.page('antenna', ALICE, v='db', act='del', id=eid, ok=1)
+        self.assertEqual(len(entries()), before)
+        out = self.click(self.page('antenna', ALICE, v='db'), 'delete', ALICE)
+        self.assertEqual(len(entries()), before)
+        self.click(out, 'Yes, delete it', ALICE)
+        self.assertEqual(len(entries()), before - 1)
+
+    def test_botany(self):
+        def data():
+            return ra.load_json(ra.data_path('astrobotany.json'), {'plants': {}})
+        self.assertIn('expired', self.page('astro', ALICE, action='plant'))
+        self.assertEqual(data()['plants'], {})
+        self.click(self.page('astro', ALICE), 'Start a plant', ALICE)
+        self.assertIn(ALICE, data()['plants'])
+        time.sleep(2.1)
+        self.assertIn('expired', self.page('astro', ALICE, view='board', action='post', field_message='forged words'))
+        out = self.click(self.page('astro', ALICE, view='board'), 'Post', ALICE, message='my words')
+        self.assertIn('my words', out)
+        self.assertNotIn('forged words', out)
+
+    def test_every_write_link_carries_a_token(self):
+        """Botany and sysop links are many; check the source instead."""
+        for path in ('pages/astro.mu', 'lib/astro_extra.py'):
+            for line in (ROOT / path).read_text().split('\n'):
+                if re.search(r"ra\.(link|submit)\(.*\baction=", line):
+                    self.assertIn('token_vars', line, path)
+
+    def test_guest_is_asked_to_identify_not_told_expired(self):
+        self.assertNotIn('expired', self.page('astro', None, action='plant'))
 
 
 class MuteTests(DataDirTest):

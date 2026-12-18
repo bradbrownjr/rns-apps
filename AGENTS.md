@@ -38,7 +38,7 @@ its stdout as micron. This is request/response, not a terminal session:
 apps.json           Menu registry (categories -> name/description/page; page null = "soon")
 lib/rnsapps.py      Shared helpers: request vars, identity, micron, cache, locking, run()
 pages/*.mu          Executable Python pages (index.mu = home menu)
-tools/              rns_fetch.py (fetch pages over Reticulum), node_info.py (node address), lxmf_sender.py (delivers submitted forms over LXMF; started by the entrypoint)
+tools/              rns_fetch.py (fetch pages over Reticulum), node_info.py (node address), lxmf_sender.py (delivers submitted forms over LXMF; started by the entrypoint), gateway_stats.py (STATS numbers, run by lxmf_sender.py; never save raw gateway status, it holds client IPs)
 data/               Static assets shipped with the code: forms/*.frm, question_pools/, regions.json (runtime data is /data/apps, not here)
 feeds.json          RSS/Atom feeds for NEWS
 docker/             Dockerfile, entrypoint.py (writes configs), Unraid template
@@ -75,12 +75,25 @@ use `ra.device_identity()` only when the physical device matters.
 
 ## ALWAYS / NEVER Rules
 
-- **ALWAYS** commit completed work. Stage only files belonging to the task;
-  preserve unrelated working-tree changes.
+- **ALWAYS** commit and push completed work to GitHub, without asking. Stage
+  only files belonging to the task; preserve unrelated working-tree changes.
+  Check commits for private details first: the repo is public.
+- **ALWAYS** record files copied from bpq-apps (or another sibling repo) in
+  `PROVENANCE.md` in the same change. When fixing a bug in a copied or
+  ported file, check the bpq-apps counterpart and send the same fix there
+  as a pull request (bpq-apps nodes self-update from `main`, so never push
+  to its `main` directly). bpq-apps must stay Python 3.5 compatible and
+  7-bit ASCII.
 
 ### Output
 - **ALWAYS** escape untrusted text with `ra.esc()` (backtick and backslash are
   micron control characters). Wrap fetched preformatted text in `ra.literal()`.
+  `ra.esc()` output is also safe at the start of a line (`#`, `-`, `<`, `>`).
+- **NEVER** pass `ra.esc()` output to `ra.link`, `ra.submit` or
+  `ra.input_field`. Link labels and field values can't be escaped in micron:
+  `ra.link` swaps brackets and backticks for lookalikes, `ra.input_field` shows `>` as `›`
+  (`ra.field` turns it back), and link variable values are percent-encoded
+  (`ra.var` decodes them). Hand-built links use `ra.link_label()`.
 - **ALWAYS** start pages with `#!c=0` (done by `ra.run`) so clients don't cache
   dynamic output.
 - **ALWAYS** keep pages small; Reticulum also runs over LoRa and packet. No

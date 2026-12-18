@@ -2,35 +2,27 @@
 """
 About this node.
 
-Version: 1.4
+Version: 1.7
 Author: Brad Brown Jr (KC1JMH)
 """
 
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.4"
+VERSION = "1.7"
 
 
-def uptime():
-    """
-    Age of PID 1, i.e. the NomadNet node inside the container. /proc/uptime
-    alone is the host kernel's uptime, since containers share the kernel.
-    """
-    try:
-        with open("/proc/uptime") as f:
-            host_up = float(f.read().split()[0])
-        with open("/proc/1/stat") as f:
-            # starttime is field 22; split after the "(comm)" field, which may contain spaces
-            start_ticks = int(f.read().rsplit(")", 1)[1].split()[19])
-        seconds = int(host_up - start_ticks / os.sysconf("SC_CLK_TCK"))
-    except (OSError, ValueError, IndexError):
-        return "unknown"
-    days, rem = divmod(seconds, 86400)
-    return "{}d {}h {}m".format(days, rem // 3600, rem % 3600 // 60)
+def network_summary():
+    """Label for the STATS link, with the neighbor count while it is fresh."""
+    gateway = ra.load_json(ra.data_path("stats.json"), {}).get("gateway")
+    if not gateway or time.time() - gateway["updated"] > 900:
+        return "Interfaces and stats"
+    count = sum(i["neighbors"] for i in gateway["interfaces"])
+    return "{} neighbor{}, more stats".format(count, "" if count == 1 else "s")
 
 
 def render():
@@ -44,6 +36,8 @@ def render():
         "",
         "Our apps provide message boards, mail, weather, radio tools, and access to services including the web, Gopher, and Wikipedia.",
         "",
+        "To share our connections, add a TCP client interface to your Reticulum setup with host gateway.mainelan.net and port 4242.",
+        "",
         ra.heading("Features", 2),
         "* Some information is cached and remains available when the internet is down.",
         "* Identify to this node and pick a handle. Your name, callsign, and location are optional.",
@@ -51,18 +45,21 @@ def render():
         "",
         ra.heading("Node", 2),
         "{} {}".format(ra.dim("Version:"), ra.VERSION),
-        "{} {}".format(ra.dim("Uptime:"), uptime()),
+        "{} {}".format(ra.dim("Uptime:"), ra.node_uptime()),
         "{} {}".format(ra.dim("Registered users:"), len(ra.users())),
         "{} {}".format(ra.dim("You:"), ra.display_name(ident)),
+        "{} {}".format(ra.dim("Network:"), ra.link(network_summary(), "stats")),
         "",
         ra.heading("Source", 2),
-        "https://github.com/bradbrownjr/rns-apps",
-        "https://github.com/bradbrownjr/bpq-apps",
+        # No scheme: the full https:// URL is 39 columns and breaks mid-word
+        # inside a section on a phone. This is 31.
+        "github.com/bradbrownjr/rns-apps",
+        "github.com/bradbrownjr/bpq-apps",
         "",
         ra.heading("Operator", 2),
         "Brad Brown Jr, KC1JMH",
-        "Wireless Society of Southern Maine - Emergency Communications Team",
-        "<",
+        "Wireless Society of Southern Maine",
+        "Emergency Communications Team",
     ]
     return "\n".join(out + [ra.nav()])
 

@@ -2,7 +2,7 @@
 HTML to plain text for rns-apps (stdlib only): feed descriptions and
 readable article text.
 
-Version: 1.2
+Version: 1.3
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -11,7 +11,7 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
-VERSION = "1.2"
+VERSION = "1.3"
 
 SKIP = {"script", "style", "noscript", "nav", "footer", "aside", "header", "form", "svg", "iframe", "button", "figure"}
 BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "blockquote", "pre", "section", "article"}
@@ -124,8 +124,16 @@ class _Micron(HTMLParser):
 
     def flush(self):
         text = "".join(self.cur)
-        if text.strip():
-            text = " ".join(text.split()) if not self.in_pre else text.rstrip()
+        if text.strip() and self.in_pre:
+            # Keep <pre> line breaks and indentation (tabs expanded).
+            rows = [r.rstrip() for r in text.expandtabs(8).split("\n")]
+            while rows and not rows[0]:
+                rows.pop(0)
+            while rows and not rows[-1]:
+                rows.pop()
+            self.lines.extend(rows)
+        elif text.strip():
+            text = " ".join(text.split())
             self.lines.append((">" * self.heading + text) if self.heading else text)
         self.cur = []
 
@@ -185,7 +193,10 @@ class _Micron(HTMLParser):
         if self.href is not None:
             self.label.append(data)
         else:
-            self.cur.append(self.esc(data) if not self.in_pre else self.esc(data))
+            # esc() turns newlines into spaces, so in <pre> escape each line
+            # on its own and keep the breaks for flush() to split on.
+            self.cur.append(self.esc(data) if not self.in_pre
+                            else "\n".join(self.esc(row) for row in data.split("\n")))
 
 
 def to_micron(markup, base_url, link_fn, esc, max_lines=2000):

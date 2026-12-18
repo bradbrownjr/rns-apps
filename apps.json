@@ -7,6 +7,11 @@
         "page": "about"
       },
       {
+        "name": "STATS",
+        "description": "Network status",
+        "page": "stats"
+      },
+      {
         "name": "REGISTER",
         "description": "Create profile",
         "page": "register"

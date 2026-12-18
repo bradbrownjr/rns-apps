@@ -5,21 +5,24 @@ Callsign lookup (port of bpq-apps qrz.py).
 With "qrz_user" and "qrz_password" in /data/apps/config.json (a QRZ.com XML
 Data subscription) it queries the QRZ XML API, which covers every country.
 Without them, or if QRZ fails, it falls back to HamDB (US FCC data, no login).
+A rejected QRZ login pauses further logins for 15 minutes.
 
-Version: 1.1
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
 import os
 import re
 import sys
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.1"
+VERSION = "1.2"
+LOGIN_BACKOFF = 15 * 60
 
 CLASSES = {"T": "Technician", "G": "General", "E": "Amateur Extra", "A": "Advanced",
            "N": "Novice", "P": "Technician Plus"}
@@ -38,11 +41,22 @@ def _qrz_get(**params):
 
 
 def qrz_session(user, password):
+    """
+    Log in and return a session key. A rejected login is remembered for
+    LOGIN_BACKOFF seconds and no new login is tried until then: every visitor
+    lookup would otherwise send the bad password again, and repeated failed
+    logins can get the account locked out.
+    """
+    _, failed_at = ra.cache_peek("qrz_login_fail")
+    if failed_at and time.time() - failed_at < LOGIN_BACKOFF:
+        raise RuntimeError("QRZ login paused after a failed attempt")
     root, ns, q = _qrz_get(username=user, password=password)
     key = root.findtext(q("Session") + "/" + q("Key"), namespaces=ns)
     if not key:
         err = root.findtext(q("Session") + "/" + q("Error"), namespaces=ns) or "login failed"
+        ra.cache_put("qrz_login_fail", err)
         raise RuntimeError("QRZ: " + err)
+    ra.cache_drop("qrz_login_fail")
     return key
 
 
@@ -57,10 +71,7 @@ def qrz_fetch(call, user, password):
         if err.lower().startswith("not found"):
             return {}
         if err and attempt == 0 and ("session" in err.lower() or "invalid" in err.lower()):
-            try:
-                os.remove(os.path.join(ra.CACHE_DIR, "qrz_session.json"))
-            except OSError:
-                pass
+            ra.cache_drop("qrz_session")
             continue
         if err:
             raise RuntimeError("QRZ: " + err)
@@ -120,11 +131,12 @@ def render():
     if not (ra.CALLSIGN_RE.match(call) or (user and ANY_CALL_RE.match(call))):
         out.append(ra.color("'{}' doesn't look like a callsign.".format(call), ra.C_WARN))
         return "\n".join(out + [ra.nav()])
-    rec, source = None, "hamdb.org (FCC ULS)"
+    rec, source, qrz_down = None, "hamdb.org (FCC ULS)", False
     if user and password:
-        data, ts, stale = ra.cached("qrz_" + call.replace("/", "_"), 86400, lambda: qrz_fetch(call, user, password))
-        if data:
-            rec, source = qrz_record(data), "QRZ.com" + (" (cached copy)" if stale else "")
+        res = ra.cached("qrz_" + call, 86400, lambda: qrz_fetch(call, user, password))
+        qrz_down = res.failed and res.data is None
+        if res.data:
+            rec, source = qrz_record(res.data), "QRZ.com" + (" (cached copy)" if res.stale else "")
     if rec is None and ra.CALLSIGN_RE.match(call):
         try:
             rec = ra.hamdb(call)
@@ -132,7 +144,11 @@ def render():
             ra.log_error("hamdb lookup {}".format(call))
             out.append(ra.color("The lookup service is unreachable. Try again later.", ra.C_WARN))
             return "\n".join(out + [ra.nav()])
-    if not rec:
+    if qrz_down:
+        out.append(ra.color("QRZ.com is unreachable right now.", ra.C_WARN))
+    if not rec and qrz_down and not ra.CALLSIGN_RE.match(call):
+        out.append("Try again later.")
+    elif not rec:
         out.append("No record found for {}.".format(ra.bold(call)))
     else:
         out += record(rec)

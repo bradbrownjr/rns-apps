@@ -11,7 +11,7 @@ time and feeds the "Recently heard" list that new entries are added from.
 Authors can delete their own entries; sysops can delete any.
 Categories come from config.json "node_categories" (defaults below).
 
-Version: 1.2
+Version: 1.3
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.2"
+VERSION = "1.3"
 PAGE = "nodes"
 PER_PAGE = 10
 ADD_INTERVAL = 60          # seconds between new entries per identity
@@ -80,7 +80,7 @@ def parse_address(text, path_text=""):
 
 def remote_link(label, h, path):
     """Link to a page on another node. h and path are validated before storage."""
-    return "`F{}`_`[{}`{}:{}]`_`f".format(ra.C_LINK, ra.esc(label), h, path)
+    return "`F{}`_`[{}`{}:{}]`_`f".format(ra.C_LINK, ra.link_label(label), h, path)
 
 
 def short_hash(h):
@@ -267,9 +267,9 @@ def entry_view(conn, ident, node_id, note=()):
     can_delete = bool(ident) and (r["author"] == ident or ra.is_sysop(ident))
     if ident:
         if r["starred"]:
-            actions.append(ra.link("Unstar", PAGE, v="entry", a="unstar", id=r["id"], b=back))
+            actions.append(ra.link("Unstar", PAGE, v="entry", a="unstar", id=r["id"], b=back, **ra.token_vars("node-star", r["id"])))
         else:
-            actions.append(ra.link("Star it", PAGE, v="entry", a="star", id=r["id"], b=back))
+            actions.append(ra.link("Star it", PAGE, v="entry", a="star", id=r["id"], b=back, **ra.token_vars("node-star", r["id"])))
         if can_delete:
             actions.append(ra.link("Delete", PAGE, v="entry", a="del", id=r["id"], b=back))
     if actions:
@@ -375,7 +375,10 @@ def render():
         node_id = ra.int_var("id")
         note = []
         if action in ("star", "unstar"):
-            note = note_line(*toggle_star(conn, ident, node_id, action == "star"))
+            if ident and not ra.token_ok("node-star", node_id):
+                note = note_line(False, ra.TOKEN_EXPIRED)
+            else:
+                note = note_line(*toggle_star(conn, ident, node_id, action == "star"))
         elif action == "del" and ra.var("ok") and not ra.token_ok("node-del", node_id):
             note = note_line(False, ra.TOKEN_EXPIRED)
         elif action == "del" and ra.var("ok"):
