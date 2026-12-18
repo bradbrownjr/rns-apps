@@ -75,8 +75,9 @@ use `ra.device_identity()` only when the physical device matters.
 
 ## ALWAYS / NEVER Rules
 
-- **ALWAYS** commit completed work. Stage only files belonging to the task;
-  preserve unrelated working-tree changes.
+- **ALWAYS** commit and push completed work to GitHub, without asking. Stage
+  only files belonging to the task; preserve unrelated working-tree changes.
+  Check commits for private details first: the repo is public.
 - **ALWAYS** record files copied from bpq-apps (or another sibling repo) in
   `PROVENANCE.md` in the same change. When fixing a bug in a copied or
   ported file, check the bpq-apps counterpart and send the same fix there
