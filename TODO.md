@@ -31,3 +31,4 @@ Open items, as of 2026-10-08. Done items move to CHANGELOG.md.
 - BATTLESHIP port (turn-based game on the SQLite store).
 - REPEATER: needs the RepeaterBook token.
 - Downloads can't be counted (NomadNet serves files directly); a download page that logs would change how links work.
+- `deploy.sh`: swap files in instead of emptying the folder first, so pages don't disappear during a deploy, and refuse a destination that isn't an rns-apps install. A version is written but untested in commit `8285112`. Test it only against scratch folders; an empty `RNS_APPS_DEST` falls back to the real path.
