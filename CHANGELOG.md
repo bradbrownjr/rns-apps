@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+Security release. Links that change something now carry a token, so a page on
+another node can't make your client delete, post or approve anything here.
+Pages opened before the update need a reload before their links work.
+
+- Deleting a post, wall message, antenna entry, file or area, rejecting an upload, and removing your registration ask for confirmation first.
+- Hidden boards can no longer be read, posted to or searched by address. Files in hidden areas, and areas below them, can be downloaded by sysops only.
+- **forms** 1.1: one form a minute and 20 a day per person. A full outbox refuses new forms and keeps the ones still waiting for delivery.
+- **files** 1.2: uploads between 1 MB and the 2 MB limit arrive, and larger ones get a reply. Approval notices go to the messenger that sent the file.
+- **register** 1.6: messenger link codes work once and expire within two days. Linked messengers stay linked. Wrong device codes are counted per device.
+- **search** 1.1: snippets show the post that matched.
+- **sysop** 1.2: sysops can't be muted.
+- Undelivered forms and notices stop retrying after 48 hours.
+
 - **stats** 1.0: gateway interfaces, neighbors, announces received and nodes heard, in the menu after About. `tools/gateway_stats.py` collects them every 5 minutes; interfaces and neighbors need `gateway_transport_id` in `config.json` (see README).
 - **about** 1.7: explain how to connect to the gateway at gateway.mainelan.net.
 - **about** 1.6: show the neighbor count and link to Stats.

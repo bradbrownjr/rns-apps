@@ -70,7 +70,11 @@ use `ra.device_identity()` only when the physical device matters.
 - **NEVER** decide authority from a handle. Use `ra.is_sysop(ident)`.
 - Show `ra.sysop_badge(ident)` (derived from identity) next to names.
 - Reserve a sysop's handle with `config.json` `"sysop_handles": {"<id>": "Name"}`.
-- Destructive sysop links ask for confirmation (`ok=1`).
+- Destructive links ask for confirmation (`ok=1`).
+- **ALWAYS** put `**ra.token_vars(action, target)` on every link or submit that
+  changes something, and check `ra.token_ok(action, target)` before acting.
+  Without it a page on another node can link to the action and run it as the
+  visitor.
 - Keep the sysop's private identity file safe; whoever holds it is the sysop.
 
 ## ALWAYS / NEVER Rules
