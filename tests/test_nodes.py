@@ -36,7 +36,7 @@ class MigrationTests(base.DataDirTest):
         build_schema5(os.path.join(self.data, 'bbs.db'), **kw)
 
     def names(self):
-        return [r[0] for r in self.conn.execute("SELECT name FROM node_categories ORDER BY sort, id")]
+        return [r[0] for r in self.conn.execute("SELECT name FROM node_categories ORDER BY id")]
 
     def test_listings_keep_their_category_and_stars(self):
         self.reset(nodes=[('1' * 32, 'One', 'BBS'), ('2' * 32, 'Two', 'ham radio'), ('3' * 32, 'Three', 'Packet')],
@@ -234,12 +234,12 @@ class SysopCategoryTests(NodeTests):
     def test_add_names(self):
         out = self.sysop_click(self.cats_page(), 'Add category', name='  Mesh   nets ')
         self.assertIn('Category added.', out)
-        self.assertEqual(self.order()[-1], 'Mesh nets')
+        self.assertIn('Mesh nets', self.order())
         out = self.sysop_click(self.cats_page(), 'Add category', name='mesh NETS')
         self.assertIn('already a category called mesh NETS', out)
         self.assertIn('Name must be 1-20', self.sysop_click(self.cats_page(), 'Add category', name='   '))
         self.sysop_click(self.cats_page(), 'Add category', name='y' * 30)
-        self.assertEqual(self.order()[-1], 'y' * 20)
+        self.assertIn('y' * 20, self.order())
 
     def test_rename_follows_listings_and_clash_and_case_only(self):
         self.add(name='Listed', cats=['BBS'])
@@ -252,15 +252,13 @@ class SysopCategoryTests(NodeTests):
         self.assertIn('already a category called chat', self.sysop_click(page, 'Save', name='chat'))
         self.assertIn('BULLETIN boards', self.order())
 
-    def test_move_up_and_down(self):
-        first, second = self.order()[:2]
-        page = self.page('sysop', SYSOP, v='cat', g=self.cat(second))
-        self.sysop_click(page, 'Move up')
-        self.assertEqual(self.order()[:2], [second, first])
-        self.sysop_click(self.page('sysop', SYSOP, v='cat', g=self.cat(second)), 'Move down')
-        self.assertEqual(self.order()[:2], [first, second])
-        self.sysop_click(self.page('sysop', SYSOP, v='cat', g=self.cat(first)), 'Move up')   # at the top: stays
-        self.assertEqual(self.order()[:2], [first, second])
+    def test_listed_by_name_ignoring_case(self):
+        for name in ('antennas', 'Zines', 'mesh'):
+            self.sysop_click(self.cats_page(), 'Add category', name=name)
+        self.assertEqual(self.order(), sorted(bbs.DEFAULT_CATEGORIES + ['antennas', 'Zines', 'mesh'], key=str.lower))
+        out = self.page('nodes', ALICE)
+        shown = [out.index('[{}`'.format(n)) for n in self.order()]
+        self.assertEqual(shown, sorted(shown))
 
     def test_delete_asks_then_removes_links_only(self):
         self.add(name='Both', cats=['BBS', 'Chat'])
@@ -293,8 +291,6 @@ class SysopCategoryTests(NodeTests):
         before = self.order()
         self.page('sysop', SYSOP, a='newcat', v='cats', field_f_name='Forged')
         self.page('sysop', SYSOP, a='renamecat', v='cat', g=gid, field_f_name='Forged')
-        self.page('sysop', SYSOP, a='upcat', v='cats', g=gid)
-        self.page('sysop', SYSOP, a='downcat', v='cats', g=gid)
         self.page('sysop', SYSOP, a='delcat', v='cats', g=gid, ok=1)
         # a token for another category does not carry over
         self.page('sysop', SYSOP, a='delcat', v='cats', g=gid, ok=1, k=self.token('delcat', gid + 1))
@@ -328,8 +324,8 @@ class CheckboxParserTests(NodeTests):
     def test_add_form_checkboxes(self):
         out = self.page('nodes', ALICE, v='add', c=self.cat('Info'))
         got = self.boxes(out)
-        self.assertEqual([g[3] for g in got], bbs.DEFAULT_CATEGORIES)
-        self.assertEqual([g[0] for g in got], ['f_cat_{}'.format(i) for i in range(1, 9)])
+        self.assertEqual([g[3] for g in got], sorted(bbs.DEFAULT_CATEGORIES, key=str.lower))
+        self.assertCountEqual([g[0] for g in got], ['f_cat_{}'.format(i) for i in range(1, 9)])
         self.assertEqual([g[3] for g in got if g[2]], ['Info'])
         self.assertTrue(all(g[1] == '1' for g in got))
 
@@ -355,7 +351,10 @@ class SysopShortcutTests(base.ClickMixin, base.DataDirTest):
                  ('files', {'a': area}, 'Manage this area', 'Hidden from non-sysops')]
         for page, variables, label, expected in cases:
             with self.subTest(label):
-                self.assertIn(expected, self.click(self.page(page, base.SYSOP, **variables), label, base.SYSOP))
+                opened = self.click(self.page(page, base.SYSOP, **variables), label, base.SYSOP)
+                self.assertIn(expected, opened)
+                footer = opened.rstrip().rsplit('\n', 1)[-1]
+                self.assertIn('`:/page/{}.mu]'.format(page), footer)    # and back again
                 for ident in (base.ALICE, None):
                     self.assertNotIn(label, self.page(page, ident, **variables))
 

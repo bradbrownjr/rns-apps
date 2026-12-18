@@ -9,7 +9,7 @@ Identity (the verified remote_identity hash) is the key for everything;
 handles are display names looked up from users.json at render time, so a
 renamed handle shows everywhere. Sysops are recognized by identity only.
 
-Version: 1.4
+Version: 1.5
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -22,7 +22,7 @@ from contextlib import contextmanager
 
 import rnsapps as ra
 
-VERSION = "1.4"
+VERSION = "1.5"
 
 POST_INTERVAL = 30       # seconds between posts/mails per identity
 MAX_POST = 1500          # characters of the author's own text per post
@@ -149,6 +149,8 @@ MIGRATIONS = [
     ALTER TABLE uploads ADD COLUMN sender_lxmf TEXT DEFAULT '';
     """,
     _migrate_node_categories,
+    # categories are listed by name, so the manual order is gone
+    "ALTER TABLE node_categories DROP COLUMN sort",
 ]
 
 
@@ -744,17 +746,17 @@ MAX_NODE_CATEGORIES = 3   # categories one listing may have
 
 
 def node_categories(conn):
-    """All categories in display order, each with its listing count."""
+    """All categories by name, each with its listing count."""
     return conn.execute(
-        "SELECT c.id, c.name, c.sort, (SELECT COUNT(*) FROM node_category_links l WHERE l.category_id = c.id) AS n "
-        "FROM node_categories c ORDER BY c.sort, c.id").fetchall()
+        "SELECT c.id, c.name, (SELECT COUNT(*) FROM node_category_links l WHERE l.category_id = c.id) AS n "
+        "FROM node_categories c ORDER BY c.name COLLATE NOCASE").fetchall()
 
 
 def categories_of(conn, node_id):
-    """The categories of one listing, in display order."""
+    """The categories of one listing, by name."""
     return conn.execute(
         "SELECT c.id, c.name FROM node_category_links l JOIN node_categories c ON c.id = l.category_id "
-        "WHERE l.node_id=? ORDER BY c.sort, c.id", (node_id,)).fetchall()
+        "WHERE l.node_id=? ORDER BY c.name COLLATE NOCASE", (node_id,)).fetchall()
 
 
 def set_node_categories(conn, node_id, category_ids):
@@ -784,8 +786,7 @@ def add_node_category(conn, raw):
         why = category_name_error(conn, name)
         if why:
             return False, why
-        conn.execute("INSERT INTO node_categories (name, sort) VALUES (?, COALESCE((SELECT MAX(sort)+10 FROM node_categories), 10))",
-                     (name,))
+        conn.execute("INSERT INTO node_categories (name) VALUES (?)", (name,))
     return True, "Category added."
 
 
@@ -799,21 +800,6 @@ def rename_node_category(conn, cat_id, raw):
             return False, why
         conn.execute("UPDATE node_categories SET name=? WHERE id=?", (name, cat_id))
     return True, "Saved."
-
-
-def move_node_category(conn, cat_id, step):
-    """Swap with the neighbour above (step -1) or below (+1), renumbering sort."""
-    with tx(conn):
-        order = [r["id"] for r in conn.execute("SELECT id FROM node_categories ORDER BY sort, id")]
-        if cat_id not in order:
-            return False, "No such category."
-        i = order.index(cat_id)
-        j = i + step
-        if 0 <= j < len(order):
-            order[i], order[j] = order[j], order[i]
-            for n, c in enumerate(order):
-                conn.execute("UPDATE node_categories SET sort=? WHERE id=?", ((n + 1) * 10, c))
-    return True, "Moved."
 
 
 def delete_node_category(conn, cat_id):
