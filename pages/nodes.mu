@@ -12,7 +12,7 @@ A listing has one to three categories (bbs.db node_categories, managed by
 sysops on the Sysop page) and shows under each. Authors can edit or delete
 their own entries (a muted author can't edit); sysops can edit or delete any.
 
-Version: 1.6
+Version: 1.7
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.6"
+VERSION = "1.7"
 PAGE = "nodes"
 PER_PAGE = 10
 ADD_INTERVAL = 60          # seconds between new entries per identity
@@ -276,7 +276,6 @@ def home_view(conn, ident, note=()):
     out.append("")
     for cat in bbs.node_categories(conn):
         out.append("{} {}".format(ra.link(cat["name"], PAGE, v="cat", c=cat["id"]), ra.dim("({})".format(cat["n"]))))
-    out += ra.sysop_links(ident, ("Manage categories", {"v": "cats"}))
     out += ["", ra.heading("Most starred", 2)]
     top = entries(conn, ident, limit=5)
     if not top:
@@ -284,6 +283,8 @@ def home_view(conn, ident, note=()):
     for r in top:
         out += entry_lines(r, ident, "home")
     links = [ra.link("Add a node", PAGE, v="add"), ra.link("Recently heard", PAGE, v="heard")]
+    if ra.is_sysop(ident):
+        links.insert(1, ra.link("Manage categories", "sysop", v="cats"))
     if ident:
         links.insert(0, ra.link("My stars", PAGE, v="mine"))
     else:

@@ -357,7 +357,7 @@ class SysopShortcutTests(base.ClickMixin, base.DataDirTest):
             with self.subTest(label):
                 self.assertIn(expected, self.click(self.page(page, base.SYSOP, **variables), label, base.SYSOP))
                 for ident in (base.ALICE, None):
-                    self.assertNotIn('Sysop:', self.page(page, ident, **variables))
+                    self.assertNotIn(label, self.page(page, ident, **variables))
 
 
 if __name__ == '__main__':
