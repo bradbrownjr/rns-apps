@@ -7,19 +7,28 @@ RNS verifies an identity cryptographically (the client signs with its
 private key when it identifies), so this check can't be spoofed by choosing
 a handle or sending variables: only a holder of that identity's key passes.
 
-Version: 1.1
+Every action link carries an action token (see rnsapps.token_ok), so a page
+on another node can't make a sysop's client run one. Deleting asks first.
+
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.1"
+VERSION = "1.2"
 USERS_PER_PAGE = 12
+CONFIRM = ("delboard", "rmfile", "delarea", "reject")
+
+
+def tok(action, target=""):
+    return ra.token_vars(action, target)
 
 
 def menu(conn, note=""):
@@ -48,7 +57,7 @@ def boards_view(conn, note=""):
         flags = "".join([" ro" if b["readonly"] else "", " locked" if b["locked"] else "", " hidden" if b["hidden"] else ""])
         out.append("{} {}".format(ra.link(b["name"], "sysop", v="board", b=b["id"]), ra.dim(flags.strip())))
     out += ["", ra.heading("New board", 2), ra.dim("Name"), ra.input_field("name", 30, ""), ra.dim("Description"),
-            ra.input_field("desc", 50, ""), ra.submit("Create board", "sysop", "name|desc", a="newboard", v="boards")]
+            ra.input_field("desc", 50, ""), ra.submit("Create board", "sysop", "name|desc", a="newboard", v="boards", **tok("newboard"))]
     return out + [ra.nav(("Sysop", "sysop"))]
 
 
@@ -62,10 +71,12 @@ def board_view(conn, board_id, note=""):
         out.append(ra.color(note, ra.C_OK))
     out += [ra.dim("{} threads. Order {}.".format(threads, b["sort"])), "",
             ra.dim("Name"), ra.input_field("name", 30, b["name"]), ra.dim("Description"), ra.input_field("desc", 50, b["description"]),
-            ra.submit("Save", "sysop", "name|desc", a="rename", v="board", b=board_id), ""]
+            ra.submit("Save", "sysop", "name|desc", a="rename", v="board", b=board_id, **tok("rename", board_id)), ""]
     for col, label in (("readonly", "Read-only (only sysops post)"), ("locked", "Locked (nobody posts)"), ("hidden", "Hidden from non-sysops")):
-        out.append("{}  {}".format(ra.bold("[x]") if b[col] else "[ ]", ra.link(label, "sysop", a="toggle", col=col, v="board", b=board_id)))
-    out += ["", ra.link("Move up", "sysop", a="up", v="boards", b=board_id), "  ", ra.link("Move down", "sysop", a="down", v="boards", b=board_id)]
+        out.append("{}  {}".format(ra.bold("[x]") if b[col] else "[ ]",
+                                   ra.link(label, "sysop", a="toggle", col=col, v="board", b=board_id, **tok("toggle", board_id))))
+    out += ["", ra.link("Move up", "sysop", a="up", v="boards", b=board_id, **tok("up", board_id)), "  ",
+            ra.link("Move down", "sysop", a="down", v="boards", b=board_id, **tok("down", board_id))]
     if threads == 0:
         out += ["", ra.link("Delete board", "sysop", a="delboard", v="boards", b=board_id)]
     else:
@@ -78,12 +89,14 @@ def areas_view(conn, note=""):
     if note:
         out.append(ra.color(note, ra.C_OK))
     out.append("")
+    hidden = bbs.hidden_area_ids(conn)
     for r, depth in bbs.area_tree(conn, True):
+        flag = " hidden" if r["hidden"] else (" hidden (parent)" if r["id"] in hidden else "")
         out.append("  " * depth + ra.link(r["name"], "sysop", v="area", f=r["id"]) + ra.dim("  {} files{}".format(
-            conn.execute("SELECT COUNT(*) FROM files WHERE area_id=?", (r["id"],)).fetchone()[0], " hidden" if r["hidden"] else "")))
+            conn.execute("SELECT COUNT(*) FROM files WHERE area_id=?", (r["id"],)).fetchone()[0], flag)))
     out += ["", ra.heading("New area", 2), ra.dim("Name"), ra.input_field("name", 30, ""), ra.dim("Description"), ra.input_field("desc", 50, ""),
             ra.dim("Parent area id (blank = top level)"), ra.input_field("parent", 6, ""),
-            ra.submit("Create area", "sysop", "name|desc|parent", a="newarea", v="areas")]
+            ra.submit("Create area", "sysop", "name|desc|parent", a="newarea", v="areas", **tok("newarea"))]
     return out + [ra.nav(("Sysop", "sysop"))]
 
 
@@ -95,8 +108,12 @@ def area_view(conn, fid, note=""):
     if note:
         out.append(ra.color(note, ra.C_OK))
     out += ["", ra.dim("Name"), ra.input_field("name", 30, r["name"]), ra.dim("Description"), ra.input_field("desc", 50, r["description"]),
-            ra.submit("Save", "sysop", "name|desc", a="renamearea", v="area", f=fid), "",
-            "{}  {}".format(ra.bold("[x]") if r["hidden"] else "[ ]", ra.link("Hidden from non-sysops", "sysop", a="togglearea", v="area", f=fid)), ""]
+            ra.submit("Save", "sysop", "name|desc", a="renamearea", v="area", f=fid, **tok("renamearea", fid)), "",
+            "{}  {}".format(ra.bold("[x]") if r["hidden"] else "[ ]",
+                            ra.link("Hidden from non-sysops", "sysop", a="togglearea", v="area", f=fid, **tok("togglearea", fid)))]
+    if not r["hidden"] and fid in bbs.hidden_area_ids(conn):
+        out.append(ra.dim("A parent area is hidden, so this one is too."))
+    out.append("")
     for f in conn.execute("SELECT * FROM files WHERE area_id=? ORDER BY created DESC", (fid,)):
         out.append("{} {}".format(ra.esc(f["title"]), ra.link("remove", "sysop", a="rmfile", v="area", f=fid, x=f["id"])))
     empty = not conn.execute("SELECT 1 FROM files WHERE area_id=?", (fid,)).fetchone() and not conn.execute(
@@ -105,10 +122,11 @@ def area_view(conn, fid, note=""):
     parent = r["parent_id"]
     out += ["", ra.heading("Move", 2), ra.dim("Now under: " + (" / ".join(n for _, n in bbs.area_path(conn, parent)) if parent else "top level"))]
     if parent:
-        out.append(ra.link("Move to top level", "sysop", a="movearea", v="area", f=fid, to=0))
+        out.append(ra.link("Move to top level", "sysop", a="movearea", v="area", f=fid, to=0, **tok("movearea", fid)))
     for cand, depth in bbs.area_tree(conn, True):
         if cand["id"] not in banned and cand["id"] != parent:
-            out.append("  " * depth + ra.link("Move under " + cand["name"], "sysop", a="movearea", v="area", f=fid, to=cand["id"]))
+            out.append("  " * depth + ra.link("Move under " + cand["name"], "sysop", a="movearea", v="area", f=fid, to=cand["id"],
+                                              **tok("movearea", fid)))
     out += ["", ra.link("Delete area", "sysop", a="delarea", v="areas", f=fid) if empty else ra.dim("Only empty areas (no files or sub-areas) can be deleted.")]
     return out + [ra.nav(("Areas", "sysop"))]
 
@@ -130,7 +148,8 @@ def incoming_view(conn, fid, name, note=""):
         return out + [ra.nav(("Sysop", "sysop"))]
     out += ["", ra.esc(name), ra.dim("Choose an area:")]
     for r, depth in bbs.area_tree(conn, True):
-        out.append("  " * depth + ra.submit("Import into {}".format(r["name"]), "sysop", "title|desc", a="import", v="areas", n=ra.quote(name), f=r["id"]))
+        out.append("  " * depth + ra.submit("Import into {}".format(r["name"]), "sysop", "title|desc", a="import", v="areas",
+                                            n=ra.quote(name), f=r["id"], **tok("import", name)))
     out += ["", ra.dim("Title"), ra.input_field("title", 40, name), ra.dim("Description"), ra.input_field("desc", 60, ""),
             ra.dim("(fill in title and description, then pick the area)")]
     return out + [ra.nav(("Sysop", "sysop"))]
@@ -161,7 +180,8 @@ def upload_view(conn, uid, note=""):
             ra.dim("sha256 " + (u["sha256"] or "")[:32]), ""] + ra.paragraphs(u["note"]) + ["", ra.dim("Title"),
             ra.input_field("title", 40, u["orig_name"] or u["fname"]), ra.dim("Approve into area:")]
     for r, depth in bbs.area_tree(conn, True):
-        out.append("  " * depth + ra.submit("Approve into {}".format(r["name"]), "sysop", "title", a="approve", v="pending", u=uid, f=r["id"]))
+        out.append("  " * depth + ra.submit("Approve into {}".format(r["name"]), "sysop", "title", a="approve", v="pending", u=uid, f=r["id"],
+                                            **tok("approve", uid)))
     out += ["", ra.dim("Reject reason (optional, sent to the uploader)"), ra.input_field("reason", 50, ""),
             ra.submit("Reject and delete", "sysop", "reason", a="reject", v="pending", u=uid)]
     return out + [ra.nav(("Pending", "sysop"))]
@@ -180,9 +200,13 @@ def users_view(conn, page, note=""):
         extra = " ".join(x for x in (rec.get("callsign"), rec.get("name"), rec.get("location"),
                                      "msgr " + rec["lxmf"][-1][:8] if rec.get("lxmf") else "") if x)
         state = ra.color(" [muted]", ra.C_WARN) if ident in muted else ""
-        out.append("{}{}{}".format(ra.esc(rec.get("handle", "?")), ra.sysop_badge(ident), state)
-                   + "  " + (ra.link("unmute", "sysop", a="unmute", i=ident, v="users", p=page) if ident in muted
-                              else ra.link("mute", "sysop", a="mute", i=ident, v="users", p=page)))
+        if ident in muted:
+            action = ra.link("unmute", "sysop", a="unmute", i=ident, v="users", p=page, **tok("unmute", ident))
+        elif ra.is_sysop(ident):
+            action = ""
+        else:
+            action = ra.link("mute", "sysop", a="mute", i=ident, v="users", p=page, **tok("mute", ident))
+        out.append("{}{}{}".format(ra.esc(rec.get("handle", "?")), ra.sysop_badge(ident), state) + ("  " + action if action else ""))
         out.append(ra.dim("{} {}".format(ident[:12], extra)[:100]))
     pager = []
     if page > 1:
@@ -199,13 +223,81 @@ def mutes_view(conn, note=""):
     rows = conn.execute("SELECT * FROM mutes ORDER BY created DESC").fetchall()
     out.append("")
     for r in rows:
-        out += ["{} {}".format(bbs.who(r["identity"]), ra.link("unmute", "sysop", a="unmute", i=r["identity"], v="mutes")),
+        out += ["{} {}".format(bbs.who(r["identity"]), ra.link("unmute", "sysop", a="unmute", i=r["identity"], v="mutes",
+                                                               **tok("unmute", r["identity"]))),
                 ra.dim((r["reason"] or "no reason")[:80])]
     if not rows:
         out.append("No one is muted.")
     out += ["", ra.dim("Mute by handle"), ra.input_field("handle", 20, ""), ra.dim("Reason"), ra.input_field("reason", 40, ""),
-            ra.submit("Mute", "sysop", "handle|reason", a="mutehandle", v="mutes")]
+            ra.submit("Mute", "sysop", "handle|reason", a="mutehandle", v="mutes", **tok("mutehandle"))]
     return out + [ra.nav(("Sysop", "sysop"))]
+
+
+def confirm_view(conn, a, bid, fid, uid):
+    """'Are you sure?' page for a destructive action; the Yes link carries the token."""
+    if a == "delboard":
+        b = conn.execute("SELECT name FROM boards WHERE id=?", (bid,)).fetchone()
+        return [ra.heading("Delete board?"), ra.esc(b["name"] if b else "?"), "",
+                ra.link("Yes, delete it", "sysop", a="delboard", v="boards", b=bid, ok=1, **tok("delboard", bid)),
+                "  ", ra.link("No", "sysop", v="board", b=bid), ra.nav()]
+    if a == "rmfile":
+        x = ra.int_var("x", 0)
+        f = conn.execute("SELECT title, fname FROM files WHERE id=?", (x,)).fetchone()
+        if not f:
+            return area_view(conn, fid, "That file is already gone.")
+        return [ra.heading("Remove file?"), "{} {}".format(ra.esc(f["title"]), ra.dim(f["fname"])),
+                "This deletes the file from disk.", "",
+                ra.link("Yes, remove it", "sysop", a="rmfile", v="area", f=fid, x=x, ok=1, **tok("rmfile", x)),
+                "  ", ra.link("No", "sysop", v="area", f=fid), ra.nav()]
+    if a == "delarea":
+        r = conn.execute("SELECT name FROM file_areas WHERE id=?", (fid,)).fetchone()
+        return [ra.heading("Delete area?"), ra.esc(r["name"] if r else "?"), "",
+                ra.link("Yes, delete it", "sysop", a="delarea", v="areas", f=fid, ok=1, **tok("delarea", fid)),
+                "  ", ra.link("No", "sysop", v="area", f=fid), ra.nav()]
+    # reject: carry the typed reason through the confirmation as a link variable
+    u = conn.execute("SELECT * FROM uploads WHERE id=? AND status='pending'", (uid,)).fetchone()
+    if not u:
+        return pending_view(conn, "Already handled.")
+    reason = ra.field("reason")[:200]
+    return [ra.heading("Reject upload?"), ra.esc(u["orig_name"] or u["fname"]),
+            ra.dim("Reason: " + (reason or "none")), "The file is deleted and the uploader is told.", "",
+            ra.link("Yes, reject it", "sysop", a="reject", v="pending", u=uid, ok=1, why=ra.quote(reason), **tok("reject", uid)),
+            "  ", ra.link("No", "sysop", v="upload", u=uid), ra.nav()]
+
+
+def action_target(a, bid, fid, uid):
+    """What an action's token is bound to."""
+    if a in ("rename", "toggle", "up", "down", "delboard"):
+        return bid
+    if a in ("renamearea", "togglearea", "movearea", "delarea"):
+        return fid
+    if a in ("approve", "reject"):
+        return uid
+    if a == "rmfile":
+        return ra.int_var("x", 0)
+    if a in ("mute", "unmute"):
+        return ra.var("i")
+    if a == "import":
+        return ra.unquote(ra.var("n"))
+    return ""
+
+
+ACTIONS = ("newboard", "rename", "toggle", "up", "down", "delboard", "newarea", "renamearea", "togglearea", "movearea",
+           "rmfile", "delarea", "import", "approve", "reject", "mute", "unmute", "mutehandle")
+
+
+def mute(conn, target, reason=""):
+    """Mute a registered, non-sysop account. Returns a note."""
+    target = (target or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{32}", target):
+        return "No such user."
+    target = ra.canonical(target)
+    if ra.is_sysop(target):
+        return "Sysops can't be muted."
+    if not ra.profile(target):
+        return "No such user."
+    conn.execute("INSERT OR REPLACE INTO mutes VALUES (?,?,?)", (target, reason[:80], bbs.now()))
+    return "Muted."
 
 
 def render():
@@ -216,6 +308,13 @@ def render():
     a, v = ra.var("a"), ra.var("v")
     bid, note = ra.int_var("b", 0), ""
     fid, uid = ra.int_var("f", 0), ra.int_var("u", 0)
+
+    if a in CONFIRM and not ra.var("ok"):
+        if a != "delboard" or bid:
+            return "\n".join(confirm_view(conn, a, bid, fid, uid))
+        a = ""
+    if a in ACTIONS and not ra.token_ok(a, action_target(a, bid, fid, uid)):
+        note, a = ra.TOKEN_EXPIRED, ""
 
     if a == "newboard" and ra.field("name"):
         conn.execute("INSERT INTO boards (name, description, sort, created) VALUES (?,?,COALESCE((SELECT MAX(sort)+10 FROM boards),10),?)",
@@ -238,9 +337,6 @@ def render():
                 for n, board_id in enumerate(order):
                     conn.execute("UPDATE boards SET sort=? WHERE id=?", ((n + 1) * 10, board_id))
         note = "Moved."
-    elif a == "delboard" and bid and not ra.var("ok"):
-        return "\n".join([ra.heading("Delete board?"), ra.link("Yes, delete it", "sysop", a="delboard", v="boards", b=bid, ok=1),
-                          "  ", ra.link("No", "sysop", v="board", b=bid), ra.nav()])
     elif a == "delboard" and bid:
         if conn.execute("SELECT COUNT(*) FROM threads WHERE board_id=?", (bid,)).fetchone()[0] == 0:
             conn.execute("DELETE FROM boards WHERE id=?", (bid,))
@@ -290,8 +386,9 @@ def render():
             if os.path.exists(src):
                 os.remove(src)
             conn.execute("UPDATE uploads SET status='rejected' WHERE id=?", (uid,))
+            reason = ra.unquote(ra.var("why"))[:200]
             bbs.notify(u["sender"], "Upload rejected", "Your upload {} was not accepted.{}".format(
-                u["orig_name"], " Reason: " + ra.field("reason") if ra.field("reason") else ""))
+                u["orig_name"], " Reason: " + reason if reason else ""), lxmf=u["sender_lxmf"] or None)
             note = "Rejected."
         elif u["scan"].startswith("infected"):
             note = "Scan flagged this file; reject it."
@@ -300,23 +397,22 @@ def render():
                                         u["note"], u["sender"], u["scan"])
             if ok:
                 conn.execute("UPDATE uploads SET status='approved' WHERE id=?", (uid,))
-                bbs.notify(u["sender"], "Upload approved", "Your upload {} is now in Files.".format(u["orig_name"]))
+                bbs.notify(u["sender"], "Upload approved", "Your upload {} is now in Files.".format(u["orig_name"]),
+                           lxmf=u["sender_lxmf"] or None)
                 note = "Approved."
         else:
             note = "Pick an area."
     elif a == "mute" and ra.var("i"):
-        conn.execute("INSERT OR REPLACE INTO mutes VALUES (?,?,?)", (ra.var("i"), "", bbs.now()))
-        note = "Muted."
+        note = mute(conn, ra.var("i"))
     elif a == "unmute" and ra.var("i"):
         conn.execute("DELETE FROM mutes WHERE identity=?", (ra.var("i"),))
         note = "Unmuted."
     elif a == "mutehandle":
         target = bbs.find_handle(ra.field("handle"))
-        if target and not ra.is_sysop(target):
-            conn.execute("INSERT OR REPLACE INTO mutes VALUES (?,?,?)", (target, ra.field("reason")[:80], bbs.now()))
-            note = "Muted."
-        else:
-            note = "No such handle (or that is a sysop)."
+        note = mute(conn, target, ra.field("reason")) if target else "No such handle."
+
+    # keep download access lists for hidden file areas current (sysops, moves, new files)
+    bbs.sync_file_acls(conn)
 
     if v == "boards":
         return "\n".join(boards_view(conn, note))

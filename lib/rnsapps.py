@@ -238,26 +238,44 @@ def _secret():
         return f.read().strip().encode()
 
 
+LXMF_CODE_WINDOW = 86400   # messenger link codes change daily; the previous day's still works
+LXMF_KEEP = 3              # messenger addresses kept per account, most recently used last
+
+
+def _lxmf_code(ident, gen, window):
+    import base64
+    import hashlib
+    import hmac
+    msg = "lxmf-link:{}:{}:{}".format(ident, gen, window).encode()
+    text = base64.b32encode(hmac.new(_secret(), msg, hashlib.sha256).digest())[:8].decode()
+    return "{}-{}".format(text[:4], text[4:])
+
+
+def link_codes(ident, now=None):
+    """Messenger link codes that are valid for ident right now: this window's
+    and the previous window's. Each is an HMAC under the node secret over the
+    identity, the day and a per-account counter (lxmf_gen) that bind_lxmf
+    bumps when a code is used, so a code works once and for two days at most."""
+    window = int((time.time() if now is None else now) // LXMF_CODE_WINDOW)
+    gen = profile(ident).get("lxmf_gen", 0)
+    return [_lxmf_code(ident, gen, window), _lxmf_code(ident, gen, window - 1)]
+
+
 def link_code(ident):
     """Short code (ABCD-EFGH) a registered user puts in an LXMF message so the
     node can tie that messenger address to their identity. Derived from a
     server secret, so it can't be computed from the identity alone."""
-    import base64
-    import hashlib
-    import hmac
-    raw = hmac.new(_secret(), b"lxmf-link:" + ident.encode(), hashlib.sha256).digest()
-    text = base64.b32encode(raw)[:8].decode()
-    return "{}-{}".format(text[:4], text[4:])
+    return link_codes(ident)[0]
 
 
-def ident_for_text(text):
-    """Identity whose link code appears in text, or None."""
+def ident_for_text(text, now=None):
+    """Identity whose currently valid link code appears in text, or None."""
     found = re.findall(r"\b([A-Za-z2-7]{4})-?([A-Za-z2-7]{4})\b", text or "")
     wanted = {"{}-{}".format(a, b).upper() for a, b in found}
     if not wanted:
         return None
     for ident in users():
-        if link_code(ident) in wanted:
+        if wanted.intersection(link_codes(ident, now)):
             return ident
     return None
 
@@ -270,15 +288,20 @@ def ident_for_lxmf(address):
     return None
 
 
-def bind_lxmf(ident, address):
-    """Record an LXMF address on a profile (last three kept)."""
+def bind_lxmf(ident, address, used_code=False):
+    """Record an LXMF address on a profile, or mark a linked one as just used.
+    The list is kept most recently used last (LXMF_KEEP entries), so an
+    address that keeps uploading is never pushed out by older ones.
+    used_code=True retires the link code that was just used."""
     with locked("users"):
         data = users()
         rec = data.get(ident)
         if rec is None:
             return False
         addrs = [a for a in rec.get("lxmf", []) if a != address] + [address]
-        rec["lxmf"] = addrs[-3:]
+        rec["lxmf"] = addrs[-LXMF_KEEP:]
+        if used_code:
+            rec["lxmf_gen"] = rec.get("lxmf_gen", 0) + 1
         save_json(data_path("users.json"), data)
     return True
 
@@ -288,7 +311,7 @@ def bind_lxmf(ident, address):
 # A registered account shows a three-word code; entering it on another
 # identified device records that device as an alias of the account.
 # devices.json: {"aliases": {device: account}, "codes": {code: {...}},
-#                "fails": [epoch, ...]}
+#                "fails": {"all": [epoch, ...], "by": {device: [epoch, ...]}}}
 
 LINK_WORDS = """
 acorn amber anchor apple arrow aspen atlas autumn badge bagel bamboo banjo
@@ -316,15 +339,32 @@ violin volcano wagon walnut walrus whale wheat whistle willow window winter
 wizard wolf yarrow zebra
 """.split()
 LINK_TTL = 600            # seconds a code stays valid
-LINK_MAX_FAILS = 20       # wrong codes per hour, node-wide, before entry pauses
+LINK_MAX_FAILS = 10       # wrong codes per device identity per hour
+# Identities cost nothing to create, so a per-device limit alone does not
+# bound guessing. The node-wide ceiling keeps it bounded: 200 guesses an hour
+# against 258^3 (17 million) codes that live 10 minutes is about one chance in
+# 86,000 per pending code per hour, and one person mistyping no longer locks
+# everyone else out.
+LINK_MAX_FAILS_ALL = 200
 
 
 def _devices():
     data = load_json(data_path("devices.json"), {})
     data.setdefault("aliases", {})
     data.setdefault("codes", {})
-    data.setdefault("fails", [])
+    fails = data.get("fails")
+    if not isinstance(fails, dict):          # older format: one node-wide list
+        fails = {"all": fails if isinstance(fails, list) else [], "by": {}}
+    fails.setdefault("all", [])
+    fails.setdefault("by", {})
+    data["fails"] = fails
     return data
+
+
+def _prune_fails(fails, now):
+    fails["all"] = [t for t in fails["all"] if t > now - 3600]
+    fails["by"] = {d: kept for d, ts in fails["by"].items()
+                   for kept in [[t for t in ts if t > now - 3600]] if kept}
 
 
 def canonical(ident):
@@ -386,13 +426,15 @@ def link_device(device, code_text):
     now = time.time()
     with locked("devices"):
         data = _devices()
-        data["fails"] = [t for t in data["fails"] if t > now - 3600]
-        if len(data["fails"]) >= LINK_MAX_FAILS:
+        fails = data["fails"]
+        _prune_fails(fails, now)
+        if len(fails["by"].get(device, [])) >= LINK_MAX_FAILS or len(fails["all"]) >= LINK_MAX_FAILS_ALL:
             save_json(data_path("devices.json"), data)
             return False, "Too many wrong codes recently. Try again in an hour."
         entry = data["codes"].get(code)
         if not entry or entry["expires"] <= now:
-            data["fails"].append(now)
+            fails["all"].append(now)
+            fails["by"].setdefault(device, []).append(now)
             save_json(data_path("devices.json"), data)
             return False, "That code is wrong or has expired. Make a new one on your other device."
         account = entry["account"]
@@ -699,3 +741,53 @@ def run(render, cache_seconds=0):
         ])
     sys.stdout.write("#!c={}\n".format(cache_seconds))
     sys.stdout.write(body.rstrip() + "\n")
+
+
+# ---------------------------------------------------------- action tokens ---
+# A page on another node can link to <this node>:/page/sysop.mu`a=rmfile|x=3.
+# If the visitor's client identifies on connect, that link would run with
+# their identity (cross-node request forgery). So every link or submit that
+# changes something carries k=<token>: an HMAC under the node secret over the
+# account identity, the action, its target and a time window. The page checks
+# it before acting. Other nodes can't compute it, and it is useless to anyone
+# but the identity it was made for.
+
+TOKEN_VAR = "k"
+TOKEN_WINDOW = 4 * 3600    # a token works for the rest of its window plus one more
+TOKEN_EXPIRED = "That link has expired or came from another page. Nothing was changed; try again."
+
+
+def _action_mac(ident, action, target, window):
+    import hashlib
+    import hmac
+    msg = "act:{}:{}:{}:{}".format(ident, action, target, window).encode()
+    return hmac.new(_secret(), msg, hashlib.sha256).hexdigest()[:20]
+
+
+def action_token(action, target="", ident=None, now=None):
+    """Token for one state-changing action by ident (default: the visitor's
+    account) on target. '' when there is no identity."""
+    ident = identity() if ident is None else ident
+    if not ident:
+        return ""
+    window = int((time.time() if now is None else now) // TOKEN_WINDOW)
+    return _action_mac(ident, action, str(target), window)
+
+
+def token_vars(action, target="", ident=None):
+    """{TOKEN_VAR: token}, to splat into link()/submit() variables."""
+    return {TOKEN_VAR: action_token(action, target, ident)}
+
+
+def token_ok(action, target="", ident=None, token=None, now=None):
+    """True if the request carries a valid token for this action and target.
+    token defaults to the k link variable; the current and previous windows
+    are accepted."""
+    import hmac
+    ident = identity() if ident is None else ident
+    token = var(TOKEN_VAR) if token is None else token
+    if not ident or not re.fullmatch(r"[0-9a-f]{20}", token or ""):
+        return False
+    window = int((time.time() if now is None else now) // TOKEN_WINDOW)
+    return any(hmac.compare_digest(token, _action_mac(ident, action, str(target), w))
+               for w in (window, window - 1))

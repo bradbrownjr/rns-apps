@@ -11,7 +11,7 @@ only. Apps that need a callsign ask for one when it is missing.
 Several devices can share one account: the account shows a three-word link
 code, and entering it on another identified device links that device.
 
-Version: 1.5
+Version: 1.6
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -23,7 +23,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.5"
+VERSION = "1.6"
 
 
 def not_identified():
@@ -73,11 +73,12 @@ def devices_section(ident, device, rec):
             "  " + ra.bold(code),
             "",
             ra.dim("Valid {} more minute(s), once.".format(minutes_left(expires))),
-            ra.link("New code", "register", action="code") + "  " + ra.link("Cancel", "register", action="nocode"),
+            ra.link("New code", "register", action="code", **ra.token_vars("code")) + "  "
+            + ra.link("Cancel", "register", action="nocode", **ra.token_vars("nocode")),
         ]
     else:
         out += [
-            ra.link("Link another device", "register", action="code"),
+            ra.link("Link another device", "register", action="code", **ra.token_vars("code")),
             ra.dim("Gives a three-word code to enter on the other device."),
         ]
     return out
@@ -90,7 +91,7 @@ def link_form():
         ra.heading("Already registered on another device?", 2),
         "On that device, open Register > Link another device, then enter the three words here:",
         ra.input_field("code", 30),
-        ra.submit("Link this device", "register", "code", action="link"),
+        ra.submit("Link this device", "register", "code", action="link", **ra.token_vars("link")),
     ]
 
 
@@ -102,6 +103,24 @@ def render():
 
     out = [ra.heading("Register")]
     action = ra.var("action")
+    dev = ra.var("dev").lower()
+    if not re.fullmatch(r"[0-9a-f]{32}", dev):
+        dev = ""
+
+    if action == "clear" and ra.var("ok") != "1":
+        return "\n".join([
+            ra.heading("Remove registration"),
+            "Remove your handle and profile from this node? Linked devices are unlinked too.",
+            "",
+            ra.link("Yes, remove it", "register", action="clear", ok="1", **ra.token_vars("clear")) + "  " + ra.link("No", "register"),
+            ra.nav(),
+        ])
+    needs_token = {"save": "", "clear": "", "link": "", "code": "", "nocode": ""}
+    if action == "unlink" and ra.var("ok") == "1":
+        needs_token["unlink"] = dev
+    if action in needs_token and not ra.token_ok(action, needs_token[action]):
+        out += [ra.color(ra.TOKEN_EXPIRED, ra.C_WARN), ""]
+        action = ""
 
     if action == "save":
         ok, note = ra.save_profile(ident, ra.field("handle"), ra.field("name"),
@@ -121,16 +140,14 @@ def render():
         ident = ra.identity()
         out += [ra.color(note, ra.C_OK if ok else ra.C_WARN), ""]
     elif action == "unlink":
-        dev = ra.var("dev").lower()
-        if not re.fullmatch(r"[0-9a-f]{32}", dev):
-            dev = ""
         if dev and ra.var("ok") != "1":
             self_note = " This device will go back to being a guest." if dev == device else ""
             return "\n".join([
                 ra.heading("Unlink device"),
                 "Unlink {} from {}?{}".format(dev[:12], ra.esc(ra.handle_for(ident) or "this account"), self_note),
                 "",
-                ra.link("Yes, unlink", "register", action="unlink", dev=dev, ok="1") + "  " + ra.link("No", "register"),
+                ra.link("Yes, unlink", "register", action="unlink", dev=dev, ok="1", **ra.token_vars("unlink", dev))
+                + "  " + ra.link("No", "register"),
                 ra.nav(),
             ])
         note = "Unlinked." if ra.unlink_device(ident, dev) else "That device isn't linked here."
@@ -167,7 +184,7 @@ def render():
         "Location (optional)",
         ra.input_field("location", 30, rec.get("location", "")),
         "",
-        ra.submit("Save", "register", "handle|name|callsign|location", action="save"),
+        ra.submit("Save", "register", "handle|name|callsign|location", action="save", **ra.token_vars("save")),
     ]
     if rec and ident == device:
         out += ["", ra.link("Remove my registration", "register", action="clear")]

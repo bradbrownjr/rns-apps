@@ -7,7 +7,7 @@ Anyone can read; posting needs a registered handle. Composing is a draft
 Reply with quote seeds the draft with the parent's words. Boards are
 managed on the sysop page.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 KIND = "msg"
 THREADS_PER_PAGE = 10
 POSTS_PER_PAGE = 6
@@ -117,11 +117,12 @@ def thread_view(conn, ident, thread, page, note=""):
         pager.append(ra.link("Next >", "msg", t=thread["id"], p=page + 1))
         pager.append(ra.link("Last", "msg", t=thread["id"], p=0))
     if sysop:
+        tid = thread["id"]
         out += ["", ra.dim("Sysop: ") + "  ".join([
-            ra.link("Unlock" if thread["locked"] else "Lock", "msg", t=thread["id"], a="lock"),
-            ra.link("Unpin" if thread["sticky"] else "Pin", "msg", t=thread["id"], a="pin"),
-            ra.link("Move", "msg", t=thread["id"], v="move"),
-            ra.link("Delete thread", "msg", t=thread["id"], a="delthread")])]
+            ra.link("Unlock" if thread["locked"] else "Lock", "msg", t=tid, a="lock", **ra.token_vars("lock", tid)),
+            ra.link("Unpin" if thread["sticky"] else "Pin", "msg", t=tid, a="pin", **ra.token_vars("pin", tid)),
+            ra.link("Move", "msg", t=tid, v="move"),
+            ra.link("Delete thread", "msg", t=tid, a="delthread")])]
     tail = ["", ra.link("Reply to thread", "msg", v="compose", a="reply", t=thread["id"], r=0)] if can_reply else []
     return out + tail + [ra.nav(*pager, ("Boards", "msg"))]
 
@@ -129,13 +130,13 @@ def thread_view(conn, ident, thread, page, note=""):
 def compose_view(conn, ident, draft, note=""):
     target = draft["target"].split(":")
     if target[0] == "new":
-        board = conn.execute("SELECT name FROM boards WHERE id=?", (int(target[1]),)).fetchone()
-        title, fields = "New thread in {}".format(board["name"] if board else "?"), [("title", "Thread title", 50)]
-        base = {"v": "compose"}
+        board = conn.execute("SELECT * FROM boards WHERE id=?", (int(target[1]),)).fetchone()
+        name = board["name"] if bbs.board_visible(board, ident) else "?"
+        title, fields = "New thread in {}".format(name), [("title", "Thread title", 50)]
     else:
-        thread = conn.execute("SELECT title FROM threads WHERE id=?", (int(target[1]),)).fetchone()
+        thread, _ = bbs.visible_thread(conn, ident, int(target[1]))
         title, fields = "Reply: {}".format(thread["title"][:40] if thread else "?"), []
-        base = {"v": "compose"}
+    base = {"v": "compose"}
     out = bbs.compose_lines("msg", KIND, draft, title, fields, bbs.MAX_POST, "Post", **base)
     if note:
         out.insert(1, ra.color(note, ra.C_WARN))
@@ -158,8 +159,13 @@ def render():
             return "\n".join(need_register(msg))
         draft = bbs.draft_get(conn, ident, KIND)
         if a == "new":
+            board = conn.execute("SELECT * FROM boards WHERE id=?", (board_id,)).fetchone()
+            if not bbs.board_visible(board, ident):
+                return "\n".join(boards_view(conn, ident, "That board is gone."))
             draft = bbs.new_draft("new:{}".format(board_id))
         elif a == "reply":
+            if not bbs.visible_thread(conn, ident, thread_id)[0]:
+                return "\n".join(boards_view(conn, ident, "That thread is gone."))
             parent = conn.execute("SELECT * FROM posts WHERE id=? AND thread_id=?", (ra.int_var("r", 0), thread_id)).fetchone()
             quote = bbs.quote_text(ra.display_name(parent["author"]), parent["body"]) if parent and ra.var("q") and not parent["deleted"] else ""
             draft = bbs.new_draft("reply:{}:{}".format(thread_id, parent["id"] if parent else 0), quote)
@@ -168,6 +174,8 @@ def render():
         if not draft:
             return "\n".join(boards_view(conn, ident, "No draft in progress."))
         target = draft["target"].split(":")
+        if a in ("add", "undo", "send", "cancel") and not ra.token_ok(bbs.compose_action("msg")):
+            return "\n".join(compose_view(conn, ident, draft, ra.TOKEN_EXPIRED))
 
         if a == "cancel":
             bbs.draft_clear(conn, ident, KIND)
@@ -201,7 +209,12 @@ def render():
 
     # ---- sysop thread controls
     note = ""
-    if ra.is_sysop(ident) and thread_id and (v == "move" or a == "move"):
+    sysop = ra.is_sysop(ident)
+    if sysop and thread_id and a in ("move", "lock", "pin") and not ra.token_ok(a, thread_id):
+        note, a = ra.TOKEN_EXPIRED, ""
+    if sysop and thread_id and a == "delthread" and ra.var("ok") and not ra.token_ok(a, thread_id):
+        note, a = ra.TOKEN_EXPIRED, ""
+    if sysop and thread_id and (v == "move" or a == "move"):
         thread = conn.execute("SELECT * FROM threads WHERE id=?", (thread_id,)).fetchone()
         target = conn.execute("SELECT * FROM boards WHERE id=?", (ra.int_var("to", 0),)).fetchone() if a == "move" else None
         if thread and target and target["id"] != thread["board_id"]:
@@ -209,13 +222,14 @@ def render():
             note = "Moved to {}.".format(target["name"])
         elif thread and a != "move":
             out = [ra.heading("Move thread"), ra.dim(thread["title"][:60]), ""]
-            out += [ra.link("To " + b["name"], "msg", t=thread_id, a="move", to=b["id"]) for b in bbs.boards(conn, ident) if b["id"] != thread["board_id"]]
+            out += [ra.link("To " + b["name"], "msg", t=thread_id, a="move", to=b["id"], **ra.token_vars("move", thread_id))
+                    for b in bbs.boards(conn, ident) if b["id"] != thread["board_id"]]
             return "\n".join(out + [ra.nav(("Back", "msg"))] if len(out) > 3 else out + [ra.dim("No other boards."), ra.nav()])
-    if a == "delthread" and ra.is_sysop(ident) and thread_id and not ra.var("ok"):
+    if a == "delthread" and sysop and thread_id and not ra.var("ok"):
         return "\n".join([ra.heading("Delete thread?"), "This removes the whole thread and every reply.", "",
-                          ra.link("Yes, delete it", "msg", t=thread_id, a="delthread", ok=1), "  ", ra.link("No", "msg", t=thread_id),
-                          ra.nav()])
-    if a in ("lock", "pin", "delthread") and ra.is_sysop(ident) and thread_id:
+                          ra.link("Yes, delete it", "msg", t=thread_id, a="delthread", ok=1, **ra.token_vars("delthread", thread_id)),
+                          "  ", ra.link("No", "msg", t=thread_id), ra.nav()])
+    if a in ("lock", "pin", "delthread") and sysop and thread_id:
         if a == "delthread":
             with bbs.tx(conn):
                 board = conn.execute("SELECT board_id FROM threads WHERE id=?", (thread_id,)).fetchone()
@@ -226,19 +240,30 @@ def render():
         else:
             conn.execute("UPDATE threads SET {0}=1-{0} WHERE id=?".format("locked" if a == "lock" else "sticky"), (thread_id,))
 
-    # ---- delete
-    if a == "del" and ident:
-        ok, note = bbs.delete_post(conn, ident, ra.int_var("r", 0))
-        note = "" if ok else note
+    # ---- delete a post (asks first)
+    post_id = ra.int_var("r", 0)
+    if a == "del" and ident and post_id:
+        if not ra.var("ok"):
+            post = conn.execute("SELECT * FROM posts WHERE id=? AND deleted=0", (post_id,)).fetchone()
+            if post and bbs.visible_thread(conn, ident, post["thread_id"])[0]:
+                return "\n".join([ra.heading("Delete post?"), ra.dim(post["body"][:80]), "",
+                                  ra.link("Yes, delete it", "msg", a="del", t=thread_id, r=post_id, p=page, ok=1,
+                                          **ra.token_vars("del", post_id)),
+                                  "  ", ra.link("No", "msg", t=thread_id, p=page), ra.nav()])
+        elif not ra.token_ok("del", post_id):
+            note = ra.TOKEN_EXPIRED
+        else:
+            ok, note = bbs.delete_post(conn, ident, post_id)
+            note = "" if ok else note
 
     # ---- read views
     if thread_id:
-        thread = conn.execute("SELECT * FROM threads WHERE id=?", (thread_id,)).fetchone()
+        thread, _ = bbs.visible_thread(conn, ident, thread_id)
         if thread:
             return "\n".join(thread_view(conn, ident, thread, page, note))
     if board_id:
         board = conn.execute("SELECT * FROM boards WHERE id=?", (board_id,)).fetchone()
-        if board and (not board["hidden"] or ra.is_sysop(ident)):
+        if bbs.board_visible(board, ident):
             return "\n".join(board_view(conn, ident, board, page, note))
     return "\n".join(boards_view(conn, ident, note))
 

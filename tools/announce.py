@@ -9,7 +9,7 @@ nomadnetwork.node destination with the node's identity and name.
 Usage (in the container):
   python3 /opt/rns-apps/tools/announce.py [--rnsconfig /data/reticulum] [--nomadnet /data/nomadnet]
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -19,6 +19,8 @@ import re
 import time
 
 import RNS
+
+VERSION = "1.1"
 
 
 def main():

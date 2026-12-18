@@ -6,7 +6,7 @@ Addressed by handle. Reply and Reply-with-quote work as on the boards; the
 draft is composed a paragraph at a time. Only the sender and the recipient
 can read a message.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 KIND = "mail"
 PER_PAGE = 10
 
@@ -56,8 +56,9 @@ def list_view(conn, ident, box, page, note=""):
     if page < pages:
         pager.append(ra.link("Older >", "mail", box=box, p=page + 1))
     on = bbs.pref_get(conn, ident, "mail_notify")
+    toggle = ra.link("turn " + ("off" if on else "on"), "mail", a="notify", **ra.token_vars("notify"))
     return out + ["", ra.dim("Page {} of {}".format(page, pages)),
-                  ra.dim("LXMF notice on new mail: {} ".format("on" if on else "off")) + ra.link("turn " + ("off" if on else "on"), "mail", a="notify"),
+                  ra.dim("LXMF notice on new mail: {} ".format("on" if on else "off")) + toggle,
                   ra.nav(*pager)]
 
 
@@ -79,8 +80,8 @@ def message_view(conn, ident, mail_id, box, note=""):
     acts = []
     if m["sender"] != ident:
         acts += [ra.link("Reply", "mail", v="compose", a="reply", m=mail_id), ra.link("Quote", "mail", v="compose", a="reply", m=mail_id, q=1),
-                 ra.link("Block sender", "mail", a="block", m=mail_id)]
-    acts.append(ra.link("Delete", "mail", a="del", m=mail_id, box=box))
+                 ra.link("Block sender", "mail", a="block", m=mail_id, **ra.token_vars("block", mail_id))]
+    acts.append(ra.link("Delete", "mail", a="del", m=mail_id, box=box, **ra.token_vars("del", mail_id)))
     return out + ["", "  ".join(acts), ra.nav(ra.link("Mail", "mail", box=box))]
 
 
@@ -123,6 +124,8 @@ def render():
             bbs.draft_put(conn, ident, KIND, draft)
         if not draft:
             return "\n".join(list_view(conn, ident, "in", 1, "No draft in progress."))
+        if a in ("add", "undo", "send", "cancel") and not ra.token_ok(bbs.compose_action("mail")):
+            return "\n".join(compose_view(conn, ident, draft, ra.TOKEN_EXPIRED))
         if a == "cancel":
             bbs.draft_clear(conn, ident, KIND)
             return "\n".join(list_view(conn, ident, "in", 1, "Draft discarded."))
@@ -151,6 +154,9 @@ def render():
             return "\n".join(list_view(conn, ident, "out", 1, "Sent."))
         return "\n".join(compose_view(conn, ident, draft))
 
+    if a in ("notify", "del", "block") and not ra.token_ok(a, mail_id if a != "notify" else ""):
+        return "\n".join(message_view(conn, ident, mail_id, box, ra.TOKEN_EXPIRED) if mail_id
+                         else list_view(conn, ident, "in", 1, ra.TOKEN_EXPIRED))
     if a == "notify":
         bbs.pref_set(conn, ident, "mail_notify", 1 - bbs.pref_get(conn, ident, "mail_notify"))
         return "\n".join(list_view(conn, ident, "in", 1, "Notices {}.".format("on" if bbs.pref_get(conn, ident, "mail_notify") else "off")))

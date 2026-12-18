@@ -5,8 +5,10 @@ Files: downloadable files in categories and sub-categories.
 Anyone can browse and download. Downloads are served by NomadNet itself
 (/file/a<area>/<name>), so they work in NomadNet, MeshChat and Sideband.
 Uploads arrive by LXMF and wait for sysop approval (see sysop page).
+Hidden areas, and every area below one, are shown only to sysops; their
+downloads are limited by NomadNet .allowed lists (bbs.sync_file_acls).
 
-Version: 1.1
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -18,8 +20,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.1"
+VERSION = "1.2"
 PER_PAGE = 8
+
+
+def limit_text():
+    """Upload size limit as text, from the same config key lxmf_sender uses."""
+    return bbs.human_size(int(ra.config().get("upload_max_bytes", 2 * 1024 * 1024))).replace(".0 ", " ")
 
 
 def upload_help(ident, note=""):
@@ -35,9 +42,9 @@ def upload_help(ident, note=""):
     out = [ra.heading("Upload", 2)]
     if note:
         out += [ra.color(note, ra.C_OK), ""]
-    out += [ra.link("Message me to start an upload", "files", a="invite"),
+    out += [ra.link("Message me to start an upload", "files", a="invite", **ra.token_vars("invite")),
             ra.dim("The node sends you a message from '{}'.".format(name)),
-            ra.dim("Reply with your file attached and a short description. The limit is 2 MB. A sysop approves each file."), ""]
+            ra.dim("Reply with your file attached and a short description. The limit is {}. A sysop approves each file.".format(limit_text())), ""]
     if not rec.get("lxmf"):
         out += [ra.dim("If the message does not arrive, find '{}' under Announces and message it. Include your handle and this code the first time: ".format(name)) + ra.color(ra.link_code(ident), ra.C_OK), ""]
     return out
@@ -55,9 +62,10 @@ def invite(ident):
         if rec.get("identity") == ident and rec.get("title") == "Upload to {}".format(ra.config().get("node_name", "the BBS")):
             return "An invite is already on its way. Check your messages."
     node = ra.config().get("node_name", "the BBS")
+    linked = ra.profile(ident).get("lxmf") or [None]
     bbs.notify(ident, "Upload to {}".format(node),
                "Reply to this message with your file attached, and put a short description in the text. "
-               "Limit 2 MB. A sysop approves each file before it appears in Files.")
+               "Limit {}. A sysop approves each file before it appears in Files.".format(limit_text()), lxmf=linked[-1])
     return "Sent. A message from '{} files' should arrive in a minute; reply to it with your file.".format(node)
 
 
@@ -65,12 +73,13 @@ def render():
     conn = bbs.connect()
     note = ""
     if ra.var("a") == "invite" and ra.handle_for(ra.identity()):
-        note = invite(ra.identity())
+        note = invite(ra.identity()) if ra.token_ok("invite") else ra.TOKEN_EXPIRED
     area_id, page = ra.int_var("a", 0), ra.int_var("p", 1)
-    area = conn.execute("SELECT * FROM file_areas WHERE id=?", (area_id,)).fetchone() if area_id else None
-    if area and area["hidden"] and not ra.is_sysop(ra.identity()):
-        area = None
     ident = ra.identity()
+    hidden = set() if ra.is_sysop(ident) else bbs.hidden_area_ids(conn)
+    area = conn.execute("SELECT * FROM file_areas WHERE id=?", (area_id,)).fetchone() if area_id else None
+    if area and area["id"] in hidden:
+        area = None
     seen = bbs.pref_get(conn, ident, "files_seen") if ident else 0
     if ident and not area:
         bbs.pref_set(conn, ident, "files_seen", bbs.now())
@@ -81,9 +90,10 @@ def render():
         if area["description"]:
             out.append(ra.dim(area["description"][:100]))
     out.append("")
-    subs = conn.execute("SELECT * FROM file_areas WHERE parent_id IS ? AND hidden=0 ORDER BY sort, id", (area["id"] if area else None,)).fetchall()
+    subs = conn.execute("SELECT * FROM file_areas WHERE parent_id IS ? ORDER BY sort, id", (area["id"] if area else None,)).fetchall()
+    subs = [s for s in subs if s["id"] not in hidden]
     for s in subs:
-        n = bbs.area_file_count(conn, s["id"])
+        n = bbs.area_file_count(conn, s["id"], hidden)
         out.append("{} {}".format(ra.link(s["name"], "files", a=s["id"]), ra.dim("{} file{}".format(n, "" if n == 1 else "s"))))
         if s["description"]:
             out.append(ra.dim("  " + s["description"][:70]))

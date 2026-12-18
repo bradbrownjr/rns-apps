@@ -10,9 +10,13 @@ shown to the visitor to copy, saved in forms_outbox/, and queued for LXMF
 delivery to the destinations in config.json "forms_deliver_to" (delivered by
 tools/lxmf_sender.py running in the container).
 
-Filling a form needs an identified visitor.
+Filling a form needs an identified visitor. Each identity may send one form
+a minute and 20 a day. The outbox keeps up to 200 forms; when it is full,
+the oldest finished ones (delivered, or past the 48 hour retry limit) are
+removed, and if none are finished, new forms are refused rather than
+dropping ones still waiting for delivery.
 
-Version: 1.0
+Version: 1.1
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -27,11 +31,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import formsfmt  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.0"
+VERSION = "1.1"
 DRAFTS = "forms_drafts.json"
 OUTBOX = "forms_outbox"
+RATE_FILE = "forms_rate.json"
 MAX_OUTBOX = 200
 MAX_VALUE = 1500
+SEND_INTERVAL = 60        # seconds between submissions per identity
+SEND_PER_DAY = 20         # submissions per identity per 24 hours
+GIVE_UP = 48 * 3600       # tools/lxmf_sender.py stops retrying after this
 
 
 # ---------------------------------------------------------------- templates ---
@@ -80,7 +88,57 @@ def default_for(field, ident):
 
 # ------------------------------------------------------------------ outbox ---
 
+def rate_check(ident, now):
+    """'' if ident may submit now, else why not. Call under the outbox lock."""
+    rates = ra.load_json(ra.data_path(RATE_FILE), {})
+    recent = [t for t in rates.get(ident, []) if t > now - 86400]
+    if recent and now - max(recent) < SEND_INTERVAL:
+        return "Slow down: one form per {} seconds.".format(SEND_INTERVAL)
+    if len(recent) >= SEND_PER_DAY:
+        return "You have sent {} forms today, the most allowed. Try again tomorrow.".format(SEND_PER_DAY)
+    return ""
+
+
+def rate_record(ident, now):
+    rates = ra.load_json(ra.data_path(RATE_FILE), {})
+    rates = {k: [t for t in v if t > now - 86400] for k, v in rates.items()}
+    rates = {k: v for k, v in rates.items() if v}
+    rates.setdefault(ident, []).append(now)
+    ra.save_json(ra.data_path(RATE_FILE), rates)
+
+
+def finished(rec, now):
+    """True once a record needs nothing more from the LXMF sender: delivered
+    everywhere, nowhere to deliver, or past the retry limit."""
+    targets = rec.get("deliver_to") or []
+    if not targets or all(t in rec.get("delivered", []) for t in targets):
+        return True
+    created = rec.get("created_ts")
+    if created is None:
+        try:
+            created = datetime.strptime(rec.get("created", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            return False
+    return now - created > GIVE_UP
+
+
+def make_room(folder, now):
+    """Keep the outbox under MAX_OUTBOX by removing the oldest finished
+    records. Never removes one still waiting for delivery. True if there is
+    room for one more."""
+    paths = sorted(glob.glob(os.path.join(folder, "*.json")))
+    excess = len(paths) - MAX_OUTBOX + 1
+    for path in paths:
+        if excess <= 0:
+            break
+        if finished(ra.load_json(path, {}), now):
+            os.remove(path)
+            excess -= 1
+    return excess <= 0
+
+
 def submit(ident, form, draft):
+    """Save and queue a finished form. Returns (record, '') or (None, why not)."""
     fields = fields_of(form, draft)
     now = datetime.now(timezone.utc)
     form_data = {
@@ -100,17 +158,22 @@ def submit(ident, form, draft):
                           "strip_response": title + "/" + "/".join(responses) + "//"})
     subject, body = formsfmt.subject_and_body(form_data)
     record = {
-        "id": uuid.uuid4().hex[:8], "created": ra.utc_iso(), "form": form["id"],
-        "from_identity": ident, "from": ra.display_name(ident), "subject": subject, "body": body,
+        "id": uuid.uuid4().hex[:8], "created": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "created_ts": int(now.timestamp()),
+        "form": form["id"], "from_identity": ident, "from": ra.display_name(ident), "subject": subject, "body": body,
         "deliver_to": ra.config().get("forms_deliver_to", []), "delivered": [], "attempts": 0,
     }
     folder = ra.data_path(OUTBOX)
     os.makedirs(folder, exist_ok=True)
-    existing = sorted(glob.glob(os.path.join(folder, "*.json")))
-    for old in existing[:max(len(existing) - MAX_OUTBOX + 1, 0)]:
-        os.remove(old)
-    ra.save_json(os.path.join(folder, "{}-{}.json".format(now.strftime("%Y%m%dT%H%M%S"), record["id"])), record)
-    return record
+    epoch = now.timestamp()
+    with ra.locked("forms_outbox"):
+        why = rate_check(ident, epoch)
+        if why:
+            return None, why
+        if not make_room(folder, epoch):
+            return None, "The form outbox is full of forms still waiting to be delivered. Try again later or tell the sysop."
+        ra.save_json(os.path.join(folder, "{}-{}.json".format(now.strftime("%Y%m%dT%H%M%S"), record["id"])), record)
+        rate_record(ident, epoch)
+    return record, ""
 
 
 def outbox_view(ident):
@@ -208,7 +271,7 @@ def step_view(ident, form, draft, idx, note=""):
     if idx > 0:
         nav.append(ra.link("< Back", "forms", a="step", f=form["id"], i=idx - 1))
     nav.append(ra.link("Cancel form", "forms", a="cancel"))
-    return out + ["", "  ".join(nav)]
+    return out + ["", "  ".join(nav), ra.nav(("Forms", "forms"))]
 
 
 def review_view(form, draft):
@@ -217,7 +280,8 @@ def review_view(form, draft):
         value = draft["values"].get(field["name"], "")
         out.append("{} {}  {}".format(ra.dim(field.get("label", field["name"])[:40] + ":"),
                                       ra.esc(value or "-")[:160], ra.link("edit", "forms", a="step", f=form["id"], i=idx, e=1)))
-    out += ["", ra.link("SEND", "forms", a="send", f=form["id"]), "  ", ra.link("Cancel form", "forms", a="cancel")]
+    out += ["", ra.link("SEND", "forms", a="send", f=form["id"], **ra.token_vars("forms-send", form["id"])),
+            "  ", ra.link("Cancel form", "forms", a="cancel"), ra.nav(("Forms", "forms"))]
     return out
 
 
@@ -311,7 +375,11 @@ def render():
         missing = [f.get("label", f["name"]) for f in fields if f.get("required") and not draft["values"].get(f["name"])]
         if missing:
             return "\n".join([ra.color("Still needed: " + ", ".join(missing), ra.C_WARN), ""] + review_view(form, draft))
-        record = submit(ident, form, draft)
+        if not ra.token_ok("forms-send", form["id"]):
+            return "\n".join([ra.color(ra.TOKEN_EXPIRED, ra.C_WARN), ""] + review_view(form, draft))
+        record, why = submit(ident, form, draft)
+        if not record:
+            return "\n".join([ra.color(why, ra.C_WARN), ""] + review_view(form, draft))
         save_draft(ident, None)
         return "\n".join(sent_view(record))
 

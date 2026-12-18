@@ -11,7 +11,7 @@ time and feeds the "Recently heard" list that new entries are added from.
 Authors can delete their own entries; sysops can delete any.
 Categories come from config.json "node_categories" (defaults below).
 
-Version: 1.1
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.1"
+VERSION = "1.2"
 PAGE = "nodes"
 PER_PAGE = 10
 ADD_INTERVAL = 60          # seconds between new entries per identity
@@ -276,7 +276,7 @@ def entry_view(conn, ident, node_id, note=()):
         out += ["", "  ".join(actions)]
     if can_delete and ra.var("a") == "del" and not ra.var("ok"):
         out += ["", ra.color("Delete this entry? ", ra.C_WARN)
-                + ra.link("Yes, delete", PAGE, v="entry", a="del", id=r["id"], ok=1)]
+                + ra.link("Yes, delete", PAGE, v="entry", a="del", id=r["id"], ok=1, **ra.token_vars("node-del", r["id"]))]
     return "\n".join(out + [ra.nav(*back_nav())])
 
 
@@ -346,7 +346,7 @@ def add_view(conn, ident, note=()):
         "Description (optional, max {}):".format(MAX_DESC),
         ra.input_field("desc", 34, ra.field("desc")),
         "",
-        ra.submit("Add to directory", PAGE, "addr|path|name|desc", v="add", a="save", c=ra.quote(cat)),
+        ra.submit("Add to directory", PAGE, "addr|path|name|desc", v="add", a="save", c=ra.quote(cat), **ra.token_vars("node-save")),
         "",
         ra.dim("The address is the node's destination hash, found in your client's announce list. Leave the name blank to use the announced name."),
     ]
@@ -361,6 +361,8 @@ def render():
     conn = bbs.connect()
 
     if view == "add":
+        if action == "save" and not ra.token_ok("node-save"):
+            return add_view(conn, ident, note_line(False, ra.TOKEN_EXPIRED))
         if action == "save":
             ok, msg, new_id = add_entry(conn, ident, ra.unquote(ra.var("c")), ra.field("addr"),
                                         ra.field("path"), ra.field("name"), ra.field("desc"))
@@ -374,6 +376,8 @@ def render():
         note = []
         if action in ("star", "unstar"):
             note = note_line(*toggle_star(conn, ident, node_id, action == "star"))
+        elif action == "del" and ra.var("ok") and not ra.token_ok("node-del", node_id):
+            note = note_line(False, ra.TOKEN_EXPIRED)
         elif action == "del" and ra.var("ok"):
             ok, msg = delete_entry(conn, ident, node_id) if ident else (False, "Identify first.")
             if ok:

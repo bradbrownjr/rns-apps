@@ -9,7 +9,7 @@ Identity (the verified remote_identity hash) is the key for everything;
 handles are display names looked up from users.json at render time, so a
 renamed handle shows everywhere. Sysops are recognized by identity only.
 
-Version: 1.2
+Version: 1.3
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -22,7 +22,7 @@ from contextlib import contextmanager
 
 import rnsapps as ra
 
-VERSION = "1.2"
+VERSION = "1.3"
 
 POST_INTERVAL = 30       # seconds between posts/mails per identity
 MAX_POST = 1500          # characters of the author's own text per post
@@ -96,6 +96,9 @@ MIGRATIONS = [
     CREATE INDEX node_stars_node ON node_stars(node_id);
     CREATE TABLE node_seen (hash TEXT PRIMARY KEY, name TEXT DEFAULT '', first_seen INTEGER, last_seen INTEGER);
     CREATE INDEX node_seen_last ON node_seen(last_seen DESC);
+    """,
+    """
+    ALTER TABLE uploads ADD COLUMN sender_lxmf TEXT DEFAULT '';
     """,
 ]
 
@@ -241,6 +244,7 @@ def compose_lines(page, kind, draft, title, fields, limit, post_label="Post", **
     for n, para in enumerate(draft["paras"], 1):
         out.append("{} {}".format(ra.dim("{}.".format(n)), ra.esc(para)))
     used = own_chars(draft)
+    base = dict(base, **ra.token_vars(compose_action(page)))
     out += ["", ra.dim("Add a paragraph ({} of {} characters used):".format(used, limit)),
             ra.input_field("text", 60, ""),
             ra.submit("Add", page, "|".join([f[0] for f in fields] + ["text"]), a="add", **base)]
@@ -249,6 +253,11 @@ def compose_lines(page, kind, draft, title, fields, limit, post_label="Post", **
         actions += [ra.link("Undo last", page, a="undo", **base), ra.link(post_label, page, a="send", **base)]
     actions.append(ra.link("Cancel", page, a="cancel", **base))
     return out + ["", "  ".join(actions)]
+
+
+def compose_action(page):
+    """Action-token name covering add/undo/send/cancel on a compose screen."""
+    return "compose-" + page
 
 
 def body_lines(body):
@@ -267,6 +276,22 @@ def body_lines(body):
 def boards(conn, ident):
     return conn.execute("SELECT * FROM boards WHERE hidden=0 OR ?=1 ORDER BY sort, id",
                         (1 if ra.is_sysop(ident) else 0,)).fetchall()
+
+
+def board_visible(board, ident):
+    """Hidden boards exist only for sysops: not listed, read, posted to or searched."""
+    return bool(board) and (not board["hidden"] or ra.is_sysop(ident))
+
+
+def visible_thread(conn, ident, thread_id):
+    """(thread, board) if ident may see the thread, else (None, None)."""
+    thread = conn.execute("SELECT * FROM threads WHERE id=?", (thread_id,)).fetchone()
+    if not thread:
+        return None, None
+    board = conn.execute("SELECT * FROM boards WHERE id=?", (thread["board_id"],)).fetchone()
+    if not board_visible(board, ident):
+        return None, None
+    return thread, board
 
 
 def board_counts(conn, board_id, ident):
@@ -322,7 +347,7 @@ def create_thread(conn, ident, board_id, title, body):
         return False, "Give the thread a title of 3 to 60 characters.", None
     with tx(conn):
         board = conn.execute("SELECT * FROM boards WHERE id=?", (board_id,)).fetchone()
-        if not board:
+        if not board_visible(board, ident):
             return False, "That board is gone.", None
         ok, msg = can_post_in(board, ident)
         if not ok:
@@ -346,10 +371,12 @@ def add_post(conn, ident, thread_id, parent_id, body):
     if not ok:
         return False, msg, None
     with tx(conn):
-        thread = conn.execute("SELECT t.*, b.locked AS blocked, b.readonly AS bro FROM threads t "
+        thread = conn.execute("SELECT t.*, b.locked AS blocked, b.readonly AS bro, b.hidden AS bhidden FROM threads t "
                               "JOIN boards b ON b.id=t.board_id WHERE t.id=?", (thread_id,)).fetchone()
-        if not thread:
+        if not thread or (thread["bhidden"] and not ra.is_sysop(ident)):
             return False, "That thread is gone.", None
+        if parent_id and not conn.execute("SELECT 1 FROM posts WHERE id=? AND thread_id=?", (parent_id, thread_id)).fetchone():
+            parent_id = None
         if thread["locked"] or thread["blocked"]:
             return False, "This thread is locked.", None
         if thread["bro"] and not ra.is_sysop(ident):
@@ -419,13 +446,30 @@ def area_descendants(conn, area_id):
     return found
 
 
-def area_file_count(conn, area_id):
-    """Files in this area and everything below it."""
+def hidden_area_ids(conn):
+    """Areas a non-sysop can't see: hidden ones and everything below them."""
+    hidden = set()
+    for r in conn.execute("SELECT id FROM file_areas WHERE hidden=1"):
+        hidden.add(r["id"])
+        hidden |= area_descendants(conn, r["id"])
+    return hidden
+
+
+def area_visible(conn, area_id, ident):
+    return ra.is_sysop(ident) or area_id not in hidden_area_ids(conn)
+
+
+def area_file_count(conn, area_id, skip=()):
+    """Files in this area and everything below it, leaving out areas in skip."""
     ids, todo = [], [area_id]
     while todo:
         cur = todo.pop()
+        if cur in skip:
+            continue
         ids.append(cur)
         todo += [r["id"] for r in conn.execute("SELECT id FROM file_areas WHERE parent_id=?", (cur,))]
+    if not ids:
+        return 0
     return conn.execute("SELECT COUNT(*) FROM files WHERE area_id IN ({})".format(",".join("?" * len(ids))), ids).fetchone()[0]
 
 
@@ -499,7 +543,8 @@ def new_files(conn, ident):
     seen = pref_get(conn, ident, "files_seen")
     if not seen:
         return 0
-    return conn.execute("SELECT COUNT(*) FROM files f JOIN file_areas a ON a.id=f.area_id WHERE a.hidden=0 AND f.created>?", (seen,)).fetchone()[0]
+    hidden = () if ra.is_sysop(ident) else hidden_area_ids(conn)
+    return sum(1 for r in conn.execute("SELECT area_id FROM files WHERE created>?", (seen,)) if r["area_id"] not in hidden)
 
 
 def mail_visible(row, ident):
@@ -554,6 +599,10 @@ def publish_file(conn, area_id, src, fname, title, description="", uploader="", 
         for chunk in iter(lambda: f.read(65536), b""):
             digest.update(chunk)
     size = os.path.getsize(src)
+    if int(area_id) in hidden_area_ids(conn):
+        # access list first, so the file is never served without it
+        with open(os.path.join(dest_dir, fname + ".allowed"), "w") as fh:
+            fh.write("".join(h + "\n" for h in sysop_device_identities()))
     shutil.move(src, os.path.join(dest_dir, fname))
     with tx(conn):
         conn.execute("INSERT INTO files (area_id, fname, title, description, size, sha256, uploader, scan, created) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -566,18 +615,65 @@ def remove_file(conn, file_id):
     if not row:
         return
     path = os.path.join(files_dir("public"), "a{}".format(row["area_id"]), row["fname"])
-    if os.path.exists(path):
-        os.remove(path)
+    for p in (path, path + ".allowed"):
+        if os.path.exists(p):
+            os.remove(p)
     with tx(conn):
         conn.execute("DELETE FROM files WHERE id=?", (file_id,))
 
 
-def notify(ident, title, body):
-    """Queue an LXMF notice to an identity; tools/lxmf_sender.py delivers it."""
+def sysop_device_identities():
+    """Identity hashes a sysop may arrive with: the sysop accounts and every
+    device linked to them. NomadNet compares the device identity."""
+    sysops = set(ra.config()["sysops"])
+    devices = ra.load_json(ra.data_path("devices.json"), {}).get("aliases", {})
+    return sorted(sysops | {d for d, a in devices.items() if a in sysops})
+
+
+def sync_file_acls(conn):
+    """Keep NomadNet's per-file access lists in step with hidden areas.
+
+    NomadNet serves /file/a<area>/<name> itself, without running a page, so
+    the pages can't refuse those downloads. It does honour <name>.allowed (a
+    list of identity hashes) next to a file: anyone not listed, including
+    visitors who don't identify, is refused. Every file in a hidden area, or
+    below one, gets an .allowed listing the sysops and their linked devices;
+    the list is removed when the area is shown again. Returns files changed."""
+    public = files_dir("public")
+    hidden = hidden_area_ids(conn)
+    allowed = "".join(h + "\n" for h in sysop_device_identities())
+    changed = 0
+    for f in conn.execute("SELECT area_id, fname FROM files"):
+        acl = os.path.join(public, "a{}".format(f["area_id"]), f["fname"] + ".allowed")
+        if f["area_id"] in hidden:
+            try:
+                with open(acl) as fh:
+                    current = fh.read()
+            except OSError:
+                current = None
+            if current != allowed:
+                os.makedirs(os.path.dirname(acl), exist_ok=True)
+                with open(acl + ".tmp", "w") as fh:
+                    fh.write(allowed)
+                os.replace(acl + ".tmp", acl)
+                changed += 1
+        elif os.path.exists(acl):
+            os.remove(acl)
+            changed += 1
+    return changed
+
+
+def notify(ident, title, body, lxmf=None):
+    """Queue an LXMF notice; tools/lxmf_sender.py delivers it. lxmf is a
+    messenger delivery address (hex) to send to; without it the notice goes to
+    the lxmf.delivery destination of ident itself."""
     import secrets
     spool = os.path.join(ra.DATA_DIR, "lxmf_notify")
     os.makedirs(spool, exist_ok=True)
     path = os.path.join(spool, "{}-{}.json".format(now(), secrets.token_hex(3)))
+    rec = {"identity": ident, "title": title, "body": body, "created": now()}
+    if lxmf:
+        rec["lxmf"] = lxmf
     with open(path + ".tmp", "w") as f:
-        json.dump({"identity": ident, "title": title, "body": body}, f)
+        json.dump(rec, f)
     os.replace(path + ".tmp", path)

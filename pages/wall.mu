@@ -5,7 +5,7 @@ Community wall: one-line messages (port of bpq-apps wall.py).
 Posting needs an identified visitor. Authors can delete their own posts and
 sysops can delete any post.
 
-Version: 1.1
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -17,7 +17,7 @@ import uuid
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.1"
+VERSION = "1.2"
 WALL_FILE = "wall.json"
 MAX_LEN = 200
 MAX_POSTS = 500
@@ -77,18 +77,28 @@ def render():
     action = ra.var("action")
     out = [ra.heading("Wall")]
 
+    msg_id = ra.var("id")
+    if action == "del" and ident and not ra.var("ok"):
+        m = next((m for m in load()["messages"] if m.get("id") == msg_id), None)
+        if m and (m.get("identity") == ident or ra.is_sysop(ident)):
+            return "\n".join(out + ["Delete this message?", ra.dim(m.get("message", "")[:80]), "",
+                                    ra.link("Yes, delete it", "wall", action="del", id=msg_id, p=ra.int_var("p", 1), ok=1,
+                                            **ra.token_vars("wall-del", msg_id)),
+                                    "  ", ra.link("No", "wall", p=ra.int_var("p", 1)), ra.nav()])
     if action in ("post", "del"):
         if not ident:
             ok, note = False, "Identify to this node to post or delete."
+        elif not ra.token_ok("wall-" + action, msg_id if action == "del" else ""):
+            ok, note = False, ra.TOKEN_EXPIRED
         elif action == "post":
             ok, note = post(ident, ra.field("message"))
         else:
-            ok, note = delete(ident, ra.var("id"))
+            ok, note = delete(ident, msg_id)
         out += [ra.color(note, ra.C_OK if ok else ra.C_WARN), ""]
 
     if ident:
         out += [
-            "{} {}".format(ra.input_field("message", 60), ra.submit("Post", "wall", "message", action="post")),
+            "{} {}".format(ra.input_field("message", 60), ra.submit("Post", "wall", "message", action="post", **ra.token_vars("wall-post"))),
             ra.dim("Posting as {}. Max {} characters.".format(ra.display_name(ident), MAX_LEN)),
         ]
     else:

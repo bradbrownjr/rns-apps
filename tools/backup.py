@@ -11,7 +11,7 @@ config.json: backup_keep (default 7), backup_dir (default /data/backups).
 Backups live next to the data, so they protect against corruption and
 mistakes, not disk loss; copy the directory elsewhere for that.
 
-Version: 1.1
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -25,7 +25,8 @@ import tarfile
 import tempfile
 import time
 
-APPS = os.environ.get("APPS_DIR", "/data/apps")
+VERSION = "1.2"
+APPS =os.environ.get("APPS_DIR", "/data/apps")
 FILES = os.environ.get("RNS_APPS_FILES", "/data/files")
 SKIP = ("cache", "lxmf_notify", "bbs.db", "bbs.db-wal", "bbs.db-shm", "errors.log")
 LORD_DB = "apps/rns-lord/state/lord.db"
