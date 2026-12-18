@@ -38,6 +38,7 @@ RNS_DIR = os.environ.get("RNS_DIR", "/data/reticulum")
 # Outside /data/apps, so backups do not carry the key.
 IDENTITY_PATH = os.environ.get("STATS_IDENTITY", "/data/gateway-stats/identity")
 INTERVAL = 300
+RETRY = 60  # after a failure; RNS opens its status socket a moment after the one we wait for
 TIMEOUT = 30
 
 
@@ -196,6 +197,8 @@ class Collector:
         if outcome != self.last:
             self.log("gateway stats: " + outcome)
             self.last = outcome
+        if outcome != "ok":
+            self.started = time.time() - INTERVAL + RETRY
 
 
 def main():

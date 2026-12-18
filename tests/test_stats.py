@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -55,6 +56,18 @@ class SummarizeTest(unittest.TestCase):
 
     def test_announces_skip_local_and_child_interfaces(self):
         self.assertEqual(gateway_stats.announces_received(STATUS), 100)
+
+
+class CollectorTest(unittest.TestCase):
+    def test_retries_sooner_after_a_failure(self):
+        for effect, wait in ((ConnectionRefusedError(), gateway_stats.RETRY),
+                             ([({}, "no path")], gateway_stats.RETRY),
+                             ([({}, None)], gateway_stats.INTERVAL)):
+            with mock.patch.object(gateway_stats, "collect", side_effect=effect):
+                c = gateway_stats.Collector(None, lambda msg: None)
+                c.tick()
+                c.thread.join()
+            self.assertAlmostEqual(c.started + gateway_stats.INTERVAL - time.time(), wait, delta=2)
 
 
 class PageTest(unittest.TestCase):
