@@ -9,7 +9,7 @@ micron. The page gets no stdin, and its environment holds only PATH plus:
     field_<name>      submitted form fields
     var_<name>        link variables
 
-Version: 1.10
+Version: 1.11
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -33,7 +33,7 @@ import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-VERSION = "1.10"
+VERSION = "1.11"
 
 # NomadNet passes no environment beyond PATH, so these defaults are what the
 # container uses. The env overrides exist for running pages locally.
@@ -183,6 +183,19 @@ def input_field(name, width=40, value=""):
     it is not escaped; '>' becomes FIELD_GT and newlines become spaces."""
     value = str(value).replace("\r", " ").replace("\n", " ").replace(">", FIELD_GT)
     return "`B333`<{}|{}`{}>`b".format(width, FIELD_PREFIX + name, value)
+
+
+def checkbox(name, label, checked=False):
+    """
+    Checkbox, one per field name: MeshChat keeps only the last of several boxes
+    that share a name, so give each its own and list them all in submit().
+    Syntax `<?|name|value|*`label> (NomadNet MicronParser ~975-1000, MeshChat
+    parseField). Only checked boxes are sent; the value is "1". The label ends
+    at the first '>' and can't be escaped, so it gets the same lookalikes as
+    input_field and link labels.
+    """
+    label = link_label(label).replace(">", FIELD_GT)
+    return "`B333`<?|{}|1{}`{}>`b".format(FIELD_PREFIX + name, "|*" if checked else "", label)
 
 
 def quote(value):

@@ -8,10 +8,11 @@ stars, and "My stars" lists what you starred. The LXMF daemon records node
 announces it hears (bbs.db node_seen), which gives each entry a "last heard"
 time and feeds the "Recently heard" list that new entries are added from.
 
-Authors can delete their own entries; sysops can delete any.
-Categories come from config.json "node_categories" (defaults below).
+A listing has one to three categories (bbs.db node_categories, managed by
+sysops on the Sysop page) and shows under each. Authors can edit or delete
+their own entries (a muted author can't edit); sysops can edit or delete any.
 
-Version: 1.4
+Version: 1.5
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -24,7 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.4"
+VERSION = "1.5"
 PAGE = "nodes"
 PER_PAGE = 10
 ADD_INTERVAL = 60          # seconds between new entries per identity
@@ -32,22 +33,35 @@ HEARD_DAYS = 7
 MAX_NAME = 40
 MAX_DESC = 120
 DEFAULT_PATH = "/page/index.mu"
-DEFAULT_CATEGORIES = ["BBS", "Ham radio", "Chat", "News", "Info", "Files", "Personal", "Other"]
 
 HASH_RE = re.compile(r"^[0-9a-f]{32}$")
 PATH_RE = re.compile(r"^/(page|file)/[A-Za-z0-9_.\-/]{1,100}$")
 
 
-def categories():
-    cats = ra.config().get("node_categories") or DEFAULT_CATEGORIES
-    return [str(c)[:20] for c in cats if str(c).strip()]
+def find_cat(conn, text):
+    """A category row from a link variable: its id, or (older links) its name."""
+    text = ra.unquote(text).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        row = conn.execute("SELECT id, name FROM node_categories WHERE id=?", (int(text),)).fetchone()
+        if row:
+            return row
+    return conn.execute("SELECT id, name FROM node_categories WHERE name=?", (text,)).fetchone()
 
 
-def find_cat(name):
-    for c in categories():
-        if c.lower() == name.strip().lower():
-            return c
-    return None
+def checked_categories(conn):
+    """Ids of the category boxes ticked in the submitted form (one field per box)."""
+    return [r["id"] for r in bbs.node_categories(conn) if ra.field("cat_{}".format(r["id"]))]
+
+
+def category_boxes(conn, checked):
+    """One checkbox per line, so a phone screen shows them all."""
+    return [ra.checkbox("cat_{}".format(r["id"]), r["name"], r["id"] in checked) for r in bbs.node_categories(conn)]
+
+
+def category_fields(conn):
+    return "|".join("cat_{}".format(r["id"]) for r in bbs.node_categories(conn))
 
 
 # ----------------------------------------------------------------- parsing ---
@@ -148,13 +162,19 @@ def announced_name(conn, h):
     return name
 
 
-def add_entry(conn, ident, cat, addr, path, name, desc):
+def category_error(cat_ids):
+    if not 1 <= len(cat_ids) <= bbs.MAX_NODE_CATEGORIES:
+        return "Pick 1 to {} categories.".format(bbs.MAX_NODE_CATEGORIES)
+    return ""
+
+
+def add_entry(conn, ident, cat_ids, addr, path, name, desc):
     ok, why = bbs.can_write(conn, ident)
     if not ok:
         return False, why, None
-    cat = find_cat(cat)
-    if not cat:
-        return False, "Pick a category.", None
+    cat_ids = [i for i in dict.fromkeys(cat_ids) if conn.execute("SELECT 1 FROM node_categories WHERE id=?", (i,)).fetchone()]
+    if category_error(cat_ids):
+        return False, category_error(cat_ids), None
     try:
         h, path = parse_address(addr, path)
     except ValueError as e:
@@ -176,11 +196,46 @@ def add_entry(conn, ident, cat, addr, path, name, desc):
         if not ra.is_sysop(ident) and not bbs.rate_ok(conn, "nodes", "author", ident, ADD_INTERVAL):
             return False, "Slow down - one new entry per {} seconds.".format(ADD_INTERVAL), None
         cur = conn.execute(
-            "INSERT INTO nodes (hash, path, name, description, category, author, created) VALUES (?,?,?,?,?,?,?)",
-            (h, path, name, desc, cat, ident, bbs.now()))
+            "INSERT INTO nodes (hash, path, name, description, author, created) VALUES (?,?,?,?,?,?)",
+            (h, path, name, desc, ident, bbs.now()))
         new_id = cur.lastrowid
+        bbs.set_node_categories(conn, new_id, cat_ids)
         conn.execute("INSERT OR IGNORE INTO node_stars VALUES (?,?,?)", (ident, new_id, bbs.now()))
     return True, "Added.", new_id
+
+
+def can_edit(conn, ident, row):
+    """(ok, why): the author while allowed to write, or a sysop."""
+    if not ident:
+        return False, "Identify to this node to edit entries."
+    if ra.is_sysop(ident):
+        return True, ""
+    if row["author"] != ident:
+        return False, "You can only edit entries you added."
+    return bbs.can_write(conn, ident)
+
+
+def save_edit(conn, ident, node_id, name, desc, cat_ids):
+    """Change name, description and categories. Stars, author, created, id and address stay."""
+    name = " ".join(name.split())
+    desc = " ".join(desc.split())
+    with bbs.tx(conn):
+        row = conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if not row:
+            return False, "That entry is gone."
+        ok, why = can_edit(conn, ident, row)
+        if not ok:
+            return False, why
+        if len(name) < 2 or len(name) > MAX_NAME:
+            return False, "Name must be 2-{} characters.".format(MAX_NAME)
+        if len(desc) > MAX_DESC:
+            return False, "Description is limited to {} characters.".format(MAX_DESC)
+        cat_ids = [i for i in dict.fromkeys(cat_ids) if conn.execute("SELECT 1 FROM node_categories WHERE id=?", (i,)).fetchone()]
+        if category_error(cat_ids):
+            return False, category_error(cat_ids)
+        conn.execute("UPDATE nodes SET name=?, description=? WHERE id=?", (name, desc, node_id))
+        bbs.set_node_categories(conn, node_id, cat_ids)
+    return True, "Saved."
 
 
 def toggle_star(conn, ident, node_id, on):
@@ -219,12 +274,8 @@ def home_view(conn, ident, note=()):
     out = [ra.heading("Node directory")] + list(note)
     out.append(ra.dim("NomadNet nodes and pages, added by visitors. Star the ones you like."))
     out.append("")
-    rows = {r["category"]: r["c"] for r in conn.execute("SELECT category, COUNT(*) AS c FROM nodes GROUP BY category")}
-    for cat in categories():
-        out.append("{} {}".format(ra.link(cat, PAGE, v="cat", c=ra.quote(cat)), ra.dim("({})".format(rows.get(cat, 0)))))
-    stray = sorted(set(rows) - set(categories()))
-    for cat in stray:
-        out.append("{} {}".format(ra.link(cat, PAGE, v="cat", c=ra.quote(cat)), ra.dim("({})".format(rows[cat]))))
+    for cat in bbs.node_categories(conn):
+        out.append("{} {}".format(ra.link(cat["name"], PAGE, v="cat", c=cat["id"]), ra.dim("({})".format(cat["n"]))))
     out += ["", ra.heading("Most starred", 2)]
     top = entries(conn, ident, limit=5)
     if not top:
@@ -267,7 +318,7 @@ def entry_view(conn, ident, node_id, note=()):
     if r["description"]:
         out += [ra.esc(r["description"]), ""]
     out.append("Address  : {}".format(ra.esc(r["hash"])))
-    out.append("Category : {}".format(ra.link(r["category"], PAGE, v="cat", c=ra.quote(r["category"]))))
+    out.append("Listed in: {}".format("  ".join(ra.link(c["name"], PAGE, v="cat", c=c["id"]) for c in bbs.categories_of(conn, r["id"]))))
     out.append("Stars    : {}".format(r["stars"]))
     out.append("Heard    : {}".format(ra.esc(heard_text(r["last_seen"]))))
     if seen and seen["name"] and seen["name"] != r["name"]:
@@ -282,6 +333,8 @@ def entry_view(conn, ident, node_id, note=()):
             actions.append(ra.link("Unstar", PAGE, v="entry", a="unstar", id=r["id"], b=back, **ra.token_vars("node-star", r["id"])))
         else:
             actions.append(ra.link("Star it", PAGE, v="entry", a="star", id=r["id"], b=back, **ra.token_vars("node-star", r["id"])))
+        if can_edit(conn, ident, r)[0]:
+            actions.append(ra.link("Edit", PAGE, v="edit", id=r["id"], b=back))
         if can_delete:
             actions.append(ra.link("Delete", PAGE, v="entry", a="del", id=r["id"], b=back))
     if actions:
@@ -289,15 +342,16 @@ def entry_view(conn, ident, node_id, note=()):
     if can_delete and ra.var("a") == "del" and not ra.var("ok"):
         out += ["", ra.color("Delete this entry? ", ra.C_WARN)
                 + ra.link("Yes, delete", PAGE, v="entry", a="del", id=r["id"], ok=1, **ra.token_vars("node-del", r["id"]))]
-    return "\n".join(out + [ra.nav(*back_nav())])
+    return "\n".join(out + [ra.nav(*back_nav(conn))])
 
 
-def back_nav():
+def back_nav(conn):
     back = ra.var("b")
     view, _, cat = back.partition(":")
     items = []
-    if view == "cat" and cat:
-        items.append(ra.link(ra.unquote(cat), PAGE, v="cat", c=cat))
+    found = find_cat(conn, cat) if view == "cat" else None
+    if found:
+        items.append(ra.link(found["name"], PAGE, v="cat", c=found["id"]))
     elif view in ("mine", "heard"):
         items.append(ra.link("My stars" if view == "mine" else "Recently heard", PAGE, v=view))
     items.append(ra.link("Directory", PAGE))
@@ -337,17 +391,13 @@ def add_view(conn, ident, note=()):
         return "\n".join(out + [ra.color(why, ra.C_WARN)] + reg + [ra.nav(("Directory", PAGE))])
     h = ra.var("h").lower()
     h = h if HASH_RE.match(h) else ""
-    cat = find_cat(ra.unquote(ra.var("c")))
-    if not cat:
-        out.append("Pick a category:")
-        out.append("")
-        for c in categories():
-            out.append("  " + ra.link(c, PAGE, v="add", c=ra.quote(c), h=h))
-        return "\n".join(out + [ra.nav(("Directory", PAGE))])
+    if ra.var("a") == "save":
+        checked = checked_categories(conn)      # redisplay after an error: keep what was ticked
+    else:
+        pre = find_cat(conn, ra.var("c"))
+        checked = [pre["id"]] if pre else []
     name = ra.field("name") or announced_name(conn, h)
     out += [
-        "Category: {}  {}".format(ra.bold(cat), ra.link("change", PAGE, v="add", h=h)),
-        "",
         "Node address (32 hex):",
         ra.input_field("addr", 34, ra.field("addr") or h),
         "Page (blank = {}):".format(DEFAULT_PATH),
@@ -356,12 +406,44 @@ def add_view(conn, ident, note=()):
         ra.input_field("name", 34, name[:MAX_NAME]),
         "Description (optional, max {}):".format(MAX_DESC),
         ra.input_field("desc", 34, ra.field("desc")),
+        "Categories (pick 1 to {}):".format(bbs.MAX_NODE_CATEGORIES),
+    ] + category_boxes(conn, checked) + [
         "",
-        ra.submit("Add to directory", PAGE, "addr|path|name|desc", v="add", a="save", c=ra.quote(cat), **ra.token_vars("node-save")),
+        ra.submit("Add to directory", PAGE, "addr|path|name|desc|" + category_fields(conn), v="add", a="save", **ra.token_vars("node-save")),
         "",
         ra.dim("The address is the node's destination hash, found in your client's announce list. Leave the name blank to use the announced name."),
     ]
     return "\n".join(out + [ra.nav(("Directory", PAGE))])
+
+
+def edit_view(conn, ident, node_id, note=()):
+    row = conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+    out = [ra.heading("Edit listing")] + list(note)
+    if not row:
+        return "\n".join(out + ["That entry is gone.", ra.nav(("Directory", PAGE))])
+    ok, why = can_edit(conn, ident, row)
+    back = ra.link("Back to entry", PAGE, v="entry", id=node_id, b=ra.var("b"))
+    if not ok:
+        return "\n".join(out + [ra.color(why, ra.C_WARN), ra.nav(back, ("Directory", PAGE))])
+    if ra.var("a") == "save":
+        name, desc, checked = ra.field("name"), ra.field("desc"), checked_categories(conn)
+    else:
+        name, desc = row["name"], row["description"]
+        checked = [c["id"] for c in bbs.categories_of(conn, node_id)]
+    out += [
+        "Name (max {}):".format(MAX_NAME),
+        ra.input_field("name", 34, name[:MAX_NAME]),
+        "Description (optional, max {}):".format(MAX_DESC),
+        ra.input_field("desc", 34, desc),
+        "Categories (pick 1 to {}):".format(bbs.MAX_NODE_CATEGORIES),
+    ] + category_boxes(conn, checked) + [
+        "",
+        ra.submit("Save", PAGE, "name|desc|" + category_fields(conn), v="edit", a="save", id=node_id, b=ra.var("b"),
+                  **ra.token_vars("node-edit", node_id)),
+        "",
+        ra.dim("The address and page can't be changed."),
+    ]
+    return "\n".join(out + [ra.nav(back, ("Directory", PAGE))])
 
 
 # ----------------------------------------------------------------- render ---
@@ -375,12 +457,23 @@ def render():
         if action == "save" and not ra.token_ok("node-save"):
             return add_view(conn, ident, note_line(False, ra.TOKEN_EXPIRED))
         if action == "save":
-            ok, msg, new_id = add_entry(conn, ident, ra.unquote(ra.var("c")), ra.field("addr"),
+            ok, msg, new_id = add_entry(conn, ident, checked_categories(conn), ra.field("addr"),
                                         ra.field("path"), ra.field("name"), ra.field("desc"))
             if new_id:
                 return entry_view(conn, ident, new_id, note_line(ok, msg))
             return add_view(conn, ident, note_line(ok, msg))
         return add_view(conn, ident)
+
+    if view == "edit":
+        node_id = ra.int_var("id")
+        if action == "save" and not ra.token_ok("node-edit", node_id):
+            return edit_view(conn, ident, node_id, note_line(False, ra.TOKEN_EXPIRED))
+        if action == "save":
+            ok, msg = save_edit(conn, ident, node_id, ra.field("name"), ra.field("desc"), checked_categories(conn))
+            if ok:
+                return entry_view(conn, ident, node_id, note_line(ok, msg))
+            return edit_view(conn, ident, node_id, note_line(ok, msg))
+        return edit_view(conn, ident, node_id)
 
     if view == "entry":
         node_id = ra.int_var("id")
@@ -400,9 +493,12 @@ def render():
         return entry_view(conn, ident, node_id, note)
 
     if view == "cat":
-        cat = ra.unquote(ra.var("c"))
-        return list_view(conn, ident, cat, "cat", "n.category=?", (cat,), {"c": ra.quote(cat)},
-                         "Nothing in this category yet. " + ra.link("Add one", PAGE, v="add", c=ra.quote(cat)))
+        cat = find_cat(conn, ra.var("c"))
+        if not cat:
+            return home_view(conn, ident, note_line(False, "No such category."))
+        where = "n.id IN (SELECT node_id FROM node_category_links WHERE category_id=?)"
+        return list_view(conn, ident, cat["name"], "cat", where, (cat["id"],), {"c": cat["id"]},
+                         "Nothing in this category yet. " + ra.link("Add one", PAGE, v="add", c=cat["id"]))
 
     if view == "mine":
         if not ident:

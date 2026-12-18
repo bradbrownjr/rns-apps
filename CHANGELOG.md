@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **nodes** 1.5: a listing can have up to three categories and shows under each one. Authors and sysops can edit a listing's name, description and categories; stars stay.
+- **sysop** 1.3: add, rename, reorder and delete node categories. `node_categories` in `config.json` is only used to fill the list the first time.
 - Fix forms in MeshChat: fields called name, title and location were never sent, so node names, thread titles, board and file area names, upload titles, plant names and the profile's name and location were lost.
 - **nodes** 1.4: adding a node with the name left blank works when its announced name is over 40 characters.
 

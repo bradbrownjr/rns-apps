@@ -203,29 +203,45 @@ class TokenTests(DataDirTest):
         self.assertEqual(len(ra.load_json(os.path.join(self.data, 'wall.json'), {})['messages']), 1)
 
 
-class FollowLinksTests(DataDirTest):
+class ClickMixin:
     """Uses the links the pages print, as a client would, so a link missing
     its token (or a page checking the wrong one) fails here."""
 
     # our field names that are properties of document or a form in Chrome
     DROPPED = ('name', 'title', 'location')
 
-    def click(self, out, label, ident, **fields):
+    def click(self, out, label, ident, checks=(), unchecks=(), **fields):
+        """Follow a link like MeshChat. Text fields come from **fields; a
+        checkbox is sent as '1' only if it is pre-checked on the page or named
+        in checks (names without the field prefix), and not in unchecks."""
         for text, page, rest in re.findall(r"`\[([^`\]]*)`:/page/(\w[\w-]*)\.mu`?([^\]]*)\]", out):
             if text.strip() == label:
                 pairs = dict(x.split('=', 1) for x in re.split(r"[|`]", rest) if '=' in x)
                 # Like MeshChat: send a field only if the link asks for it and
                 # the page has an input whose name DOMPurify keeps.
                 inputs = [n for n in re.findall(r"`<\d+\|([^`]+)`", out) if n not in self.DROPPED]
+                boxes = re.findall(r"`<\?\|([^|`]+)\|1(\|\*)?`", out)
+                names = [n for n, _ in boxes]
+                # several boxes under one name overwrite each other in MeshChat
+                self.assertEqual(len(names), len(set(names)), "checkbox names must be unique")
+                asked = re.split(r"[|`]", rest)
                 sent = {}
                 for k, v in fields.items():
                     name = ra.FIELD_PREFIX + k
-                    self.assertIn(name, re.split(r"[|`]", rest))
+                    self.assertIn(name, asked)
                     if name in inputs:
                         sent['field_' + name] = v
+                ticked = {n for n, star in boxes if star} | {ra.FIELD_PREFIX + c for c in checks}
+                ticked -= {ra.FIELD_PREFIX + c for c in unchecks}
+                for name in ticked:
+                    self.assertIn(name, names, "no such checkbox on the page")
+                    if name in asked:
+                        sent['field_' + name] = '1'
                 return self.page(page, ident, **pairs, **sent)
         self.fail("no link '{}' in:\n{}".format(label, out))
 
+
+class FollowLinksTests(ClickMixin, DataDirTest):
     def count(self, table):
         return self.conn.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
 
@@ -272,7 +288,7 @@ class FollowLinksTests(DataDirTest):
         self.assertEqual(ra.canonical(phone), ALICE)
 
     def test_nodes(self):
-        add = self.page('nodes', ALICE, v='add', c='BBS')
+        add = self.page('nodes', ALICE, v='add', c='BBS')   # BBS comes pre-checked
         self.click(add, 'Add to directory', ALICE, addr='e' * 32, name='Example')
         self.assertEqual(self.count('nodes'), 1)
         self.assertEqual(self.conn.execute("SELECT name FROM nodes").fetchone()[0], 'Example')

@@ -33,7 +33,7 @@ Reticulum page address:
 | MAIL | `mail.mu` | Private mail by handle: threaded, quoting, block list, optional LXMF notice |
 | FILES | `files.mu` | Downloads in categories and sub-categories; uploads by LXMF with sysop approval |
 | SEARCH | `search.mu` | Search board threads, posts and files |
-| Sysop | `sysop.mu` | Boards, file areas, pending uploads, users, mutes (sysop identities only) |
+| Sysop | `sysop.mu` | Boards, file areas, node categories, pending uploads, users, mutes (sysop identities only) |
 | WALL | `wall.mu` | Community one-liners: post, read, delete your own |
 | HAMQSL | `hamqsl.mu` | Solar data and HF/VHF band conditions (hamqsl.com) |
 | SPACE | `space.mu` | NOAA SWPC space weather reports |
@@ -50,12 +50,12 @@ Reticulum page address:
 | PREDICT | `predict.mu` | HF band and hour estimates between any two places, from live solar data |
 | GOPHER | `gopher.mu` | Gopher browser: menus, text files, search, bookmarks (public hosts only) |
 | FORMS | `forms.mu` | ICS-213, radiogram, net check-in, SKYWARN strips and more, filled one field per page; saved on the node and delivered over LXMF |
-| NODES | `nodes.mu` | Shared directory of NomadNet nodes and pages: categories, stars, last heard, add from recently heard announces |
+| NODES | `nodes.mu` | Shared directory of NomadNet nodes and pages: up to three categories each (sysops manage the list), stars, edit, last heard, add from recently heard announces |
 | WWW | `www.mu` | Text web browser: URLs or search words, followable links, public hosts only |
 | About | `about.mu` | Node info |
 | STATS | `stats.mu` | Gateway interfaces, neighbors, announces received (see [Gateway stats](#gateway-stats)) |
 
-Every bpq-apps menu app is ported except AI and BATTLESHIP. Two need node configuration in `config.json`: `repeaterbook_token` (REPEATER) and `forms_deliver_to` (FORMS LXMF delivery).
+Every bpq-apps menu app is ported except AI and BATTLESHIP. Two need node configuration in `config.json`: `repeaterbook_token` (REPEATER) and `forms_deliver_to` (FORMS LXMF delivery). `node_categories` in `config.json` only seeds the NODES category list the first time the database is created or upgraded; after that, sysops manage categories on the Sysop page.
 
 **Offline-first:** every app that pulls from the internet caches what it gets
 and serves the cached copy, clearly marked, when the source is unreachable.

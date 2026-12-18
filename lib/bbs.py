@@ -9,7 +9,7 @@ Identity (the verified remote_identity hash) is the key for everything;
 handles are display names looked up from users.json at render time, so a
 renamed handle shows everywhere. Sysops are recognized by identity only.
 
-Version: 1.3
+Version: 1.4
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -22,7 +22,7 @@ from contextlib import contextmanager
 
 import rnsapps as ra
 
-VERSION = "1.3"
+VERSION = "1.4"
 
 POST_INTERVAL = 30       # seconds between posts/mails per identity
 MAX_POST = 1500          # characters of the author's own text per post
@@ -32,6 +32,54 @@ MAX_QUOTE = 320
 EDIT_WINDOW = 15 * 60    # authors may delete their own post this long
 MAILBOX_CAP = 100
 MAIL_INTERVAL = 60
+
+MAX_CATEGORY = 20        # characters in a node category name
+DEFAULT_CATEGORIES = ["BBS", "Ham radio", "Chat", "News", "Info", "Files", "Personal", "Other"]
+
+
+def clean_category(name):
+    """A category name as stored: whitespace collapsed, cut to MAX_CATEGORY."""
+    return " ".join(str(name).split())[:MAX_CATEGORY].strip()
+
+
+def _migrate_node_categories(conn):
+    """
+    Schema 5 -> 6: categories become rows and a listing links to up to three
+    of them. config.json "node_categories" (else DEFAULT_CATEGORIES) seeds the
+    list this once; categories only found on existing listings are added after
+    it. Runs inside connect()'s transaction, so a failure rolls all of it back.
+    """
+    for stmt in [
+        """CREATE TABLE node_categories (
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, sort INTEGER DEFAULT 0)""",
+        """CREATE TABLE node_category_links (
+            node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+            category_id INTEGER NOT NULL REFERENCES node_categories(id) ON DELETE CASCADE,
+            PRIMARY KEY (node_id, category_id))""",
+        "CREATE INDEX node_category_links_cat ON node_category_links(category_id)",
+    ]:
+        conn.execute(stmt)
+    seed = ra.config().get("node_categories")
+    if not isinstance(seed, list) or not seed:
+        seed = DEFAULT_CATEGORIES
+    names = []
+    for raw in seed:
+        name = clean_category(raw)
+        if name and name.lower() not in [n.lower() for n in names]:
+            names.append(name)
+    for row in conn.execute("SELECT DISTINCT category FROM nodes ORDER BY category COLLATE NOCASE").fetchall():
+        name = clean_category(row[0])
+        if name and name.lower() not in [n.lower() for n in names]:
+            names.append(name)
+    for n, name in enumerate(names):
+        conn.execute("INSERT INTO node_categories (name, sort) VALUES (?,?)", (name, (n + 1) * 10))
+    for row in conn.execute("SELECT id, category FROM nodes").fetchall():
+        cat = conn.execute("SELECT id FROM node_categories WHERE name=?", (clean_category(row[1]),)).fetchone()
+        if cat:
+            conn.execute("INSERT OR IGNORE INTO node_category_links VALUES (?,?)", (row[0], cat[0]))
+    conn.execute("DROP INDEX nodes_cat")
+    conn.execute("ALTER TABLE nodes DROP COLUMN category")
+
 
 MIGRATIONS = [
     """
@@ -100,6 +148,7 @@ MIGRATIONS = [
     """
     ALTER TABLE uploads ADD COLUMN sender_lxmf TEXT DEFAULT '';
     """,
+    _migrate_node_categories,
 ]
 
 
@@ -111,13 +160,23 @@ def connect():
     conn.execute("PRAGMA foreign_keys=ON")
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version < len(MIGRATIONS):
+        # Concurrent page processes queue on BEGIN IMMEDIATE; the one that waits
+        # re-reads the version and finds nothing left to do.
         conn.execute("BEGIN IMMEDIATE")
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
-        for n in range(version, len(MIGRATIONS)):
-            for stmt in [x for x in MIGRATIONS[n].split(";\n") if x.strip()]:
-                conn.execute(stmt)
-            conn.execute("PRAGMA user_version = {}".format(n + 1))
-        conn.execute("COMMIT")
+        try:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            for n in range(version, len(MIGRATIONS)):
+                step = MIGRATIONS[n]
+                if callable(step):
+                    step(conn)
+                else:
+                    for stmt in [x for x in step.split(";\n") if x.strip()]:
+                        conn.execute(stmt)
+                conn.execute("PRAGMA user_version = {}".format(n + 1))
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
     return conn
 
 
@@ -677,3 +736,99 @@ def notify(ident, title, body, lxmf=None):
     with open(path + ".tmp", "w") as f:
         json.dump(rec, f)
     os.replace(path + ".tmp", path)
+
+
+# ---------------------------------------------------------- node categories ---
+
+MAX_NODE_CATEGORIES = 3   # categories one listing may have
+
+
+def node_categories(conn):
+    """All categories in display order, each with its listing count."""
+    return conn.execute(
+        "SELECT c.id, c.name, c.sort, (SELECT COUNT(*) FROM node_category_links l WHERE l.category_id = c.id) AS n "
+        "FROM node_categories c ORDER BY c.sort, c.id").fetchall()
+
+
+def categories_of(conn, node_id):
+    """The categories of one listing, in display order."""
+    return conn.execute(
+        "SELECT c.id, c.name FROM node_category_links l JOIN node_categories c ON c.id = l.category_id "
+        "WHERE l.node_id=? ORDER BY c.sort, c.id", (node_id,)).fetchall()
+
+
+def set_node_categories(conn, node_id, category_ids):
+    """Replace a listing's categories. Call inside tx(); ids are checked to exist."""
+    ids = []
+    for i in category_ids:
+        if i not in ids and conn.execute("SELECT 1 FROM node_categories WHERE id=?", (i,)).fetchone():
+            ids.append(i)
+    conn.execute("DELETE FROM node_category_links WHERE node_id=?", (node_id,))
+    for i in ids:
+        conn.execute("INSERT INTO node_category_links VALUES (?,?)", (node_id, i))
+
+
+def category_name_error(conn, name, own_id=0):
+    """Why a category name can't be used ('' if it can). A name may match its own row."""
+    if not name:
+        return "Name must be 1-{} characters.".format(MAX_CATEGORY)
+    clash = conn.execute("SELECT id FROM node_categories WHERE name=?", (name,)).fetchone()
+    if clash and clash["id"] != own_id:
+        return "There is already a category called {}.".format(name)
+    return ""
+
+
+def add_node_category(conn, raw):
+    name = clean_category(raw)
+    with tx(conn):
+        why = category_name_error(conn, name)
+        if why:
+            return False, why
+        conn.execute("INSERT INTO node_categories (name, sort) VALUES (?, COALESCE((SELECT MAX(sort)+10 FROM node_categories), 10))",
+                     (name,))
+    return True, "Category added."
+
+
+def rename_node_category(conn, cat_id, raw):
+    name = clean_category(raw)
+    with tx(conn):
+        if not conn.execute("SELECT 1 FROM node_categories WHERE id=?", (cat_id,)).fetchone():
+            return False, "No such category."
+        why = category_name_error(conn, name, cat_id)
+        if why:
+            return False, why
+        conn.execute("UPDATE node_categories SET name=? WHERE id=?", (name, cat_id))
+    return True, "Saved."
+
+
+def move_node_category(conn, cat_id, step):
+    """Swap with the neighbour above (step -1) or below (+1), renumbering sort."""
+    with tx(conn):
+        order = [r["id"] for r in conn.execute("SELECT id FROM node_categories ORDER BY sort, id")]
+        if cat_id not in order:
+            return False, "No such category."
+        i = order.index(cat_id)
+        j = i + step
+        if 0 <= j < len(order):
+            order[i], order[j] = order[j], order[i]
+            for n, c in enumerate(order):
+                conn.execute("UPDATE node_categories SET sort=? WHERE id=?", ((n + 1) * 10, c))
+    return True, "Moved."
+
+
+def delete_node_category(conn, cat_id):
+    """Refuses while a listing has only this category, or if it is the last one."""
+    with tx(conn):
+        row = conn.execute("SELECT name FROM node_categories WHERE id=?", (cat_id,)).fetchone()
+        if not row:
+            return False, "No such category."
+        if conn.execute("SELECT COUNT(*) FROM node_categories").fetchone()[0] <= 1:
+            return False, "The last category can't be deleted."
+        only = conn.execute(
+            "SELECT COUNT(*) FROM node_category_links l WHERE l.category_id=? AND "
+            "(SELECT COUNT(*) FROM node_category_links o WHERE o.node_id = l.node_id) = 1", (cat_id,)).fetchone()[0]
+        if only:
+            return False, "{} listing{} only in this category. Move {} first.".format(
+                only, " is" if only == 1 else "s are", "it" if only == 1 else "them")
+        conn.execute("DELETE FROM node_categories WHERE id=?", (cat_id,))
+    return True, "Category deleted."

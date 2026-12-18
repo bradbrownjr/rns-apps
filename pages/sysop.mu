@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Sysop tools: message boards, mutes, users.
+Sysop tools: message boards, file areas, node categories, mutes, users.
 
 Sysops are the identities listed under "sysops" in /data/apps/config.json.
 RNS verifies an identity cryptographically (the client signs with its
@@ -10,7 +10,7 @@ a handle or sending variables: only a holder of that identity's key passes.
 Every action link carries an action token (see rnsapps.token_ok), so a page
 on another node can't make a sysop's client run one. Deleting asks first.
 
-Version: 1.2
+Version: 1.3
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -22,9 +22,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.2"
+VERSION = "1.3"
 USERS_PER_PAGE = 12
-CONFIRM = ("delboard", "rmfile", "delarea", "reject")
+CONFIRM = ("delboard", "rmfile", "delarea", "reject", "delcat")
 
 
 def tok(action, target=""):
@@ -41,6 +41,7 @@ def menu(conn, note=""):
         count("SELECT COUNT(*) FROM posts WHERE deleted=0"), count("SELECT COUNT(*) FROM mail"),
         len(ra.users()), count("SELECT COUNT(*) FROM mutes"))), "",
         ra.link("Boards", "sysop", v="boards"), ra.link("File areas", "sysop", v="areas"),
+        ra.link("Node categories", "sysop", v="cats"),
         ra.link("Pending uploads ({})".format(count("SELECT COUNT(*) FROM uploads WHERE status='pending'")), "sysop", v="pending"),
         ra.link("Import from incoming folder", "sysop", v="incoming"),
         ra.link("Users", "sysop", v="users"), ra.link("Muted", "sysop", v="mutes"),
@@ -82,6 +83,34 @@ def board_view(conn, board_id, note=""):
     else:
         out += ["", ra.dim("Only empty boards can be deleted. Hide it instead.")]
     return out + [ra.nav(ra.link("Boards", "sysop", v="boards"))]
+
+
+def note_lines(note, bad):
+    return [ra.color(note, ra.C_WARN if bad else ra.C_OK), ""] if note else [""]
+
+
+def cats_view(conn, note="", bad=False):
+    out = [ra.heading("Node categories")] + note_lines(note, bad)
+    for c in bbs.node_categories(conn):
+        out.append("{} {}".format(ra.link(c["name"], "sysop", v="cat", g=c["id"]), ra.dim("({})".format(c["n"]))))
+    out += ["", ra.heading("New category", 2), ra.dim("Name (max {})".format(bbs.MAX_CATEGORY)), ra.input_field("name", 24, ""),
+            ra.submit("Add category", "sysop", "name", a="newcat", v="cats", **tok("newcat"))]
+    return out + [ra.nav(("Sysop", "sysop"))]
+
+
+def cat_view(conn, gid, note="", bad=False):
+    c = next((r for r in bbs.node_categories(conn) if r["id"] == gid), None)
+    if not c:
+        return cats_view(conn, "No such category.", True)
+    out = [ra.heading(c["name"])] + note_lines(note, bad)
+    out += [ra.dim("{} listing{}.".format(c["n"], "" if c["n"] == 1 else "s")), "",
+            ra.dim("Name (max {})".format(bbs.MAX_CATEGORY)), ra.input_field("name", 24, c["name"]),
+            ra.submit("Save", "sysop", "name", a="renamecat", v="cat", g=gid, **tok("renamecat", gid)), "",
+            ra.link("Move up", "sysop", a="upcat", v="cats", g=gid, **tok("upcat", gid)) + "  "
+            + ra.link("Move down", "sysop", a="downcat", v="cats", g=gid, **tok("downcat", gid)), "",
+            ra.link("Delete category", "sysop", a="delcat", v="cats", g=gid),
+            ra.dim("Listings keep their other categories. A category can't be deleted while a listing has only it.")]
+    return out + [ra.nav(ra.link("Node categories", "sysop", v="cats"))]
 
 
 def areas_view(conn, note=""):
@@ -235,6 +264,14 @@ def mutes_view(conn, note=""):
 
 def confirm_view(conn, a, bid, fid, uid):
     """'Are you sure?' page for a destructive action; the Yes link carries the token."""
+    if a == "delcat":
+        gid = ra.int_var("g", 0)
+        c = next((r for r in bbs.node_categories(conn) if r["id"] == gid), None)
+        if not c:
+            return cats_view(conn, "No such category.", True)
+        return [ra.heading("Delete category?"), ra.esc(c["name"]), ra.dim("{} listing{} in it.".format(c["n"], "" if c["n"] == 1 else "s")), "",
+                ra.link("Yes, delete it", "sysop", a="delcat", v="cats", g=gid, ok=1, **tok("delcat", gid)),
+                "  ", ra.link("No", "sysop", v="cat", g=gid), ra.nav()]
     if a == "delboard":
         b = conn.execute("SELECT name FROM boards WHERE id=?", (bid,)).fetchone()
         return [ra.heading("Delete board?"), ra.esc(b["name"] if b else "?"), "",
@@ -271,6 +308,8 @@ def action_target(a, bid, fid, uid):
         return bid
     if a in ("renamearea", "togglearea", "movearea", "delarea"):
         return fid
+    if a in ("renamecat", "upcat", "downcat", "delcat"):
+        return ra.int_var("g", 0)
     if a in ("approve", "reject"):
         return uid
     if a == "rmfile":
@@ -283,7 +322,8 @@ def action_target(a, bid, fid, uid):
 
 
 ACTIONS = ("newboard", "rename", "toggle", "up", "down", "delboard", "newarea", "renamearea", "togglearea", "movearea",
-           "rmfile", "delarea", "import", "approve", "reject", "mute", "unmute", "mutehandle")
+           "rmfile", "delarea", "import", "approve", "reject", "mute", "unmute", "mutehandle",
+           "newcat", "renamecat", "upcat", "downcat", "delcat")
 
 
 def mute(conn, target, reason=""):
@@ -308,13 +348,14 @@ def render():
     a, v = ra.var("a"), ra.var("v")
     bid, note = ra.int_var("b", 0), ""
     fid, uid = ra.int_var("f", 0), ra.int_var("u", 0)
+    gid, bad = ra.int_var("g", 0), False
 
     if a in CONFIRM and not ra.var("ok"):
         if a != "delboard" or bid:
             return "\n".join(confirm_view(conn, a, bid, fid, uid))
         a = ""
     if a in ACTIONS and not ra.token_ok(a, action_target(a, bid, fid, uid)):
-        note, a = ra.TOKEN_EXPIRED, ""
+        note, a, bad = ra.TOKEN_EXPIRED, "", True
 
     if a == "newboard" and ra.field("name"):
         conn.execute("INSERT INTO boards (name, description, sort, created) VALUES (?,?,COALESCE((SELECT MAX(sort)+10 FROM boards),10),?)",
@@ -402,6 +443,18 @@ def render():
                 note = "Approved."
         else:
             note = "Pick an area."
+    elif a in ("newcat", "renamecat", "upcat", "downcat", "delcat"):
+        if a == "newcat":
+            ok, note = bbs.add_node_category(conn, ra.field("name"))
+        elif not gid:
+            ok, note = False, "No such category."
+        elif a == "renamecat":
+            ok, note = bbs.rename_node_category(conn, gid, ra.field("name"))
+        elif a == "delcat":
+            ok, note = bbs.delete_node_category(conn, gid)
+        else:
+            ok, note = bbs.move_node_category(conn, gid, -1 if a == "upcat" else 1)
+        bad = not ok
     elif a == "mute" and ra.var("i"):
         note = mute(conn, ra.var("i"))
     elif a == "unmute" and ra.var("i"):
@@ -416,6 +469,12 @@ def render():
 
     if v == "boards":
         return "\n".join(boards_view(conn, note))
+    if v == "cats" and a == "delcat" and bad and gid:
+        return "\n".join(cat_view(conn, gid, note, bad))
+    if v == "cats":
+        return "\n".join(cats_view(conn, note, bad))
+    if v == "cat" and gid:
+        return "\n".join(cat_view(conn, gid, note, bad))
     if v == "board" and bid:
         return "\n".join(board_view(conn, bid, note))
     if v == "areas" or a == "import":

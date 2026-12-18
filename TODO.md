@@ -25,8 +25,6 @@ Open items, as of 2026-10-08. Done items move to CHANGELOG.md.
 
 ## Roadmap (parked, consider later)
 
-- NODES: up to three categories per listing, shown under each one, and an edit option for the author and sysops so changing a listing keeps its stars. `nodes.category` holds one value today, so this needs a migration in `lib/bbs.py`.
-- NODES: add, rename and reorder categories on the sysop page. Today they come from `node_categories` in `config.json`. Renaming must also update existing listings.
 - AI chatbot port from bpq-apps (needs a model endpoint, e.g. Ollama).
 - BATTLESHIP port (turn-based game on the SQLite store).
 - REPEATER: needs the RepeaterBook token.
