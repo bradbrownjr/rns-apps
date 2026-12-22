@@ -225,6 +225,21 @@ class GopherTests(TempData):
     def setUpClass(cls):
         cls.g = load_page("gopher")
 
+    def test_local_edition(self):
+        ra.save_json(ra.data_path("gopher.json"), {
+            "host": "example.org", "name": "Local guides",
+            "items": {"1": "0Read me\t/read.txt\texample.org\t70", "0/read.txt": "Hello there"}})
+        with mock.patch.object(ra, "resolve_public", side_effect=AssertionError):
+            for target, expected in [("", "Local guides"), ("example.org/1/", "Read me"),
+                                     ("example.org/0/read.txt", "Hello there"),
+                                     ("example.org/0/../config.json", "unavailable"),
+                                     ("example.org/1/read.txt", "unavailable")]:
+                with mock.patch.dict(os.environ, {"var_g": target}):
+                    self.assertIn(expected, self.g.render())
+        with mock.patch.object(ra, "resolve_public", side_effect=ra.BlockedAddress("blocked")):
+            with mock.patch.dict(os.environ, {"var_g": "other.example.org"}):
+                self.assertIn("blocked", self.g.render())
+
     def test_selector_line_breaks_refused(self):
         for url in ["gopher://example.org/0foo%0d%0aQUIT", "gopher://example.org/0a%0ab",
                     "gopher://example.org/1x%09y", "gopher://example.org/1x%00"]:

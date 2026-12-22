@@ -14,7 +14,11 @@ Optional config.json keys: "gopher_home" (default gopher.floodgap.com),
 "gopher_bookmarks" ([{"name": ..., "url": ...}]) and "gopher_ports" (extra
 ports to allow, e.g. [7071]).
 
-Version: 1.1
+An optional /data/apps/gopher.json provides a sysop-published read-only
+mirror. Keys in items are item type plus selector. No request value is
+used as a filename or passed to a socket for the mirrored host on port 70.
+
+Version: 1.2
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -27,7 +31,7 @@ import urllib.parse
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.1"
+VERSION = "1.2"
 TTL = 1800
 MAX_BYTES = 100 * 1024
 TIMEOUT = 12
@@ -142,8 +146,14 @@ def go(label, host, port, gtype, selector, **extra):
 
 def render():
     cfg = ra.config()
+    mirror = ra.load_json(ra.data_path("gopher.json"), {})
+    if not (isinstance(mirror, dict) and isinstance(mirror.get("host"), str)
+            and HOST_RE.fullmatch(mirror["host"]) and isinstance(mirror.get("items"), dict)):
+        mirror = {}
     home = cfg.get("gopher_home", DEFAULT_HOME)
     marks = cfg.get("gopher_bookmarks", DEFAULT_BOOKMARKS)
+    if mirror:
+        marks = [{"name": mirror.get("name") or mirror["host"], "url": "gopher://" + mirror["host"]}] + marks
     target = urllib.parse.unquote(ra.var("g")) or clean(ra.field("url"))
     out = [ra.heading("Gopher"),
            "Address: {}".format(ra.input_field("url", 28, "")),
@@ -173,19 +183,27 @@ def render():
                 ra.dim(addr(host, port, gtype, selector))]
         return "\n".join(out + [ra.nav(("Gopher home", "gopher"))])
 
-    key = "gopher_{}_{}_{}_{}".format(host, port, selector, query or "")
-    try:
-        ra.resolve_public(host, port)
-    except ra.BlockedAddress as e:
-        return "\n".join(out + [ra.color(str(e), ra.C_WARN), ra.nav(("Gopher home", "gopher"))])
-    except ra.FetchError:
-        pass  # can't resolve now (offline?): a cached copy may still be served below
-    body, ts, stale = ra.cached(key, TTL, lambda: fetch(host, port, selector, query))
-    if body is None:
-        return "\n".join(out + [ra.color("Couldn't reach {} (and nothing is cached).".format(host), ra.C_WARN),
-                                ra.nav(("Gopher home", "gopher"))])
+    if host == mirror.get("host") and port == 70:
+        # Exact in-memory lookup only. Unknown selectors must not fall through to DNS.
+        key = "1" if gtype == "1" and selector == "/" else gtype + selector
+        body = mirror["items"].get(key)
+        if query or gtype not in ("0", "1") or not isinstance(body, str) or len(body) > MAX_BYTES:
+            return "\n".join(out + ["Item unavailable in the local edition.", ra.nav(("Gopher home", "gopher"))])
+        out += [ra.bold(host), ra.dim("Local edition"), ""]
+    else:
+        key = "gopher_{}_{}_{}_{}".format(host, port, selector, query or "")
+        try:
+            ra.resolve_public(host, port)
+        except ra.BlockedAddress as e:
+            return "\n".join(out + [ra.color(str(e), ra.C_WARN), ra.nav(("Gopher home", "gopher"))])
+        except ra.FetchError:
+            pass  # can't resolve now (offline?): a cached copy may still be served below
+        body, ts, stale = ra.cached(key, TTL, lambda: fetch(host, port, selector, query))
+        if body is None:
+            return "\n".join(out + [ra.color("Couldn't reach {} (and nothing is cached).".format(host), ra.C_WARN),
+                                    ra.nav(("Gopher home", "gopher"))])
 
-    out += [ra.bold(host), ra.freshness(ts, stale), ""]
+        out += [ra.bold(host), ra.freshness(ts, stale), ""]
     here = urllib.parse.quote(addr(host, port, gtype, selector), safe="/:")
 
     if gtype == "0":
