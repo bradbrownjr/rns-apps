@@ -2,18 +2,19 @@
 """
 About this node.
 
-Version: 1.7
+Version: 1.8
 Author: Brad Brown Jr (KC1JMH)
 """
 
 import os
+import re
 import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.7"
+VERSION = "1.8"
 
 
 def network_summary():
@@ -61,6 +62,10 @@ def render():
         "Wireless Society of Southern Maine",
         "Emergency Communications Team",
     ]
+    # 32 hex digits, on its own line so it is easy to copy.
+    address = str(cfg.get("sysop_lxmf", ""))
+    if re.fullmatch("[0-9a-f]{32}", address):
+        out += ["", "Message me over LXMF at", address]
     return "\n".join(out + [ra.nav()])
 
 

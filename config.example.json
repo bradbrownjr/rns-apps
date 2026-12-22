@@ -3,6 +3,7 @@
   "sysops": [
     "0123456789abcdef0123456789abcdef"
   ],
+  "sysop_lxmf": "",
   "gateway_transport_id": "",
   "repeaterbook_token": "",
   "contact": "sysop@example.org",
