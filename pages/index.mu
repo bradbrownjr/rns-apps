@@ -2,7 +2,7 @@
 """
 rns-apps home page: categorized app menu (port of bpq-apps apps.py).
 
-Version: 1.10
+Version: 1.11
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.10"
+VERSION = "1.11"
 
 # Left-aligned and pre-indented: centering (`c) would center every line of the
 # block on its own and shear the art.
@@ -65,17 +65,67 @@ def welcome(ident):
     return "Welcome, guest. {}\n{} {}".format(now, ra.dim("Identify to post and register."), ra.link("How?", "register"))
 
 
+def local_edition():
+    """Optional artwork and public bulletins supplied by the local publisher."""
+    mirror = ra.load_json(ra.data_path("gopher.json"), {})
+    edition = mirror.get("gateway") if isinstance(mirror, dict) else None
+    return edition if isinstance(edition, dict) else {}
+
+
+def bulletin(articles, slug):
+    """Read only in-memory public content, with short pages for slow links."""
+    story = articles.get(slug)
+    if not isinstance(story, dict):
+        return "Bulletin unavailable.\n" + ra.nav()
+    text = str(story.get("body", ""))
+    start = max(0, min(len(text), ra.int_var("offset", 0)))
+    end = start + 1600
+    if end < len(text):
+        split = text.rfind(" ", start + 800, end)
+        if split >= 0:
+            end = split + 1
+    out = [ra.heading("Community bulletin"), ra.esc(story["title"]), ra.esc(story["date"]), ""]
+    out.extend(ra.paragraphs(text[start:end]))
+    links = []
+    if start:
+        links.append(ra.link("Beginning", "index", story=slug))
+    if end < len(text):
+        links.append(ra.link("Continue", "index", story=slug, offset=end))
+    out.append(ra.nav(*links))
+    return "\n".join(out)
+
+
 def render():
     ident = ra.identity()
+    edition = local_edition()
+    stories = edition.get("articles", {})
+    if not isinstance(stories, dict):
+        stories = {}
+    if ra.var("story"):
+        return bulletin(stories, ra.var("story"))
+    logo = LOGO.strip("\n")
+    art = edition.get("art")
+    if isinstance(art, str) and 1 <= len(art.splitlines()) <= 10 and all(
+            len(line) <= 32 and line.isascii() and line.isprintable() for line in art.split("\n")):
+        logo = art + "\n\n   MaineLAN Gateway"
     out = [
         "`a`F{}".format(ra.C_HEAD),
-        ra.literal(LOGO.strip("\n")),
+        ra.literal(logo),
         "`f",
         "`a",
         "",
         welcome(ident),
         ra.divider(),
     ]
+
+    greeting = edition.get("welcome")
+    if isinstance(greeting, str) and greeting:
+        out.insert(4, ra.esc(greeting[:60]))
+
+    if stories:
+        out.append(ra.heading("Community bulletin", 2))
+        for slug, story in list(stories.items())[:3]:
+            out.append(ra.link(story["title"][:60], "index", story=slug))
 
     for category, apps in ra.load_apps().get("categories", {}).items():
         out.append("")

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **index** 1.11 displays optional local artwork, a welcome line and paginated community bulletins from the Gopher mirror. Other nodes keep their existing home screen.
+
 - **gopher** 1.2 can show a sysop-published local edition from `gopher.json`. Only exact menu and text keys are served, without network access or changes to public address checks.
 
 - **nodes** 1.8 and **bbs** 1.6 distinguish announcements from sysop-confirmed page visits. The directory sends no probes and records no visitor activity.
