@@ -7,12 +7,13 @@ category. Starring an entry is both a vote and a bookmark: entries sort by
 stars, and "My stars" lists what you starred. The LXMF daemon records node
 announces it hears (bbs.db node_seen), which gives each entry a "last heard"
 time and feeds the "Recently heard" list that new entries are added from.
+Sysops can separately report a page they just opened. No automatic requests.
 
 A listing has one to three categories (bbs.db node_categories, managed by
 sysops on the Sysop page) and shows under each. Authors can edit or delete
 their own entries (a muted author can't edit); sysops can edit or delete any.
 
-Version: 1.7
+Version: 1.8
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -25,11 +26,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.7"
+VERSION = "1.8"
 PAGE = "nodes"
 PER_PAGE = 10
 ADD_INTERVAL = 60          # seconds between new entries per identity
 HEARD_DAYS = 7
+CONFIRM_INTERVAL = 24 * 3600  # per listing
 MAX_NAME = 40
 MAX_DESC = 120
 DEFAULT_PATH = "/page/index.mu"
@@ -115,6 +117,8 @@ def entry_lines(r, ident, back):
         desc = desc[:57] + "..."
     info = [ra.dim(desc)] if desc else []
     info.append(ra.dim(heard_text(r["last_seen"])))
+    if r["last_confirmed"]:
+        info.append(ra.dim("sysop reached " + ra.age_text(r["last_confirmed"])))
     info.append(ra.link("info", PAGE, v="entry", id=r["id"], b=back))
     return [line1, "  " + "  ".join(info)]
 
@@ -238,6 +242,31 @@ def save_edit(conn, ident, node_id, name, desc, cat_ids):
     return True, "Saved."
 
 
+def confirmation_target(row):
+    # SQLite can reuse the id of a deleted listing.
+    return "{}:{}:{}".format(row["id"], row["hash"], row["path"])
+
+
+def confirm_visit(conn, ident, node_id):
+    """Record a sysop's explicit report without requesting the listed page."""
+    if not ident or not ra.is_sysop(ident):
+        return False, "Only a sysop can confirm a visit."
+    with bbs.tx(conn):
+        row = conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if not row or not row["path"].startswith("/page/"):
+            return False, "No such page."
+        if not ra.token_ok("node-reached", confirmation_target(row)):
+            return False, ra.TOKEN_EXPIRED
+        now = bbs.now()
+        if row["last_confirmed"] and now - row["last_confirmed"] < CONFIRM_INTERVAL:
+            return False, "Already confirmed in the last 24 hours."
+        # One shared cooldown avoids storing which sysop visited which page.
+        if conn.execute("SELECT 1 FROM nodes WHERE last_confirmed > ? LIMIT 1", (now - 30,)).fetchone():
+            return False, "Wait 30 seconds between confirmations."
+        conn.execute("UPDATE nodes SET last_confirmed=? WHERE id=?", (now, node_id))
+    return True, "Visit confirmed."
+
+
 def toggle_star(conn, ident, node_id, on):
     if not ident:
         return False, "Identify to this node to star entries."
@@ -323,7 +352,12 @@ def entry_view(conn, ident, node_id, note=()):
     out.append("Address  : {}".format(ra.esc(r["hash"])))
     out.append("Listed in: {}".format("  ".join(ra.link(c["name"], PAGE, v="cat", c=c["id"]) for c in bbs.categories_of(conn, r["id"]))))
     out.append("Stars    : {}".format(r["stars"]))
-    out.append("Heard    : {}".format(ra.esc(heard_text(r["last_seen"]))))
+    heard = ra.age_text(r["last_seen"]) if r["last_seen"] else "not heard yet"
+    out.append("Last heard (announce): " + heard)
+    if r["path"].startswith("/page/"):
+        reached = ra.age_text(r["last_confirmed"]) if r["last_confirmed"] else "no report"
+        out.append("Last reached (sysop): " + reached)
+        out.append(ra.dim("Reports describe past visits only."))
     if seen and seen["name"] and seen["name"] != r["name"]:
         out.append("Announces as: {}".format(ra.esc(seen["name"])))
     out.append("Added by : {} {}".format(bbs.who(r["author"]),
@@ -342,6 +376,11 @@ def entry_view(conn, ident, node_id, note=()):
             actions.append(ra.link("Delete", PAGE, v="entry", a="del", id=r["id"], b=back))
     if actions:
         out += ["", "  ".join(actions)]
+    if (ident and ra.is_sysop(ident) and r["path"].startswith("/page/")
+            and (not r["last_confirmed"] or bbs.now() - r["last_confirmed"] >= CONFIRM_INTERVAL)):
+        out += ["", "Only if you just opened this page:",
+                ra.link("Confirm my visit", PAGE, v="entry", a="reached", id=node_id, b=back,
+                        **ra.token_vars("node-reached", confirmation_target(r)))]
     if can_delete and ra.var("a") == "del" and not ra.var("ok"):
         out += ["", ra.color("Delete this entry? ", ra.C_WARN)
                 + ra.link("Yes, delete", PAGE, v="entry", a="del", id=r["id"], ok=1, **ra.token_vars("node-del", r["id"]))]
@@ -481,7 +520,9 @@ def render():
     if view == "entry":
         node_id = ra.int_var("id")
         note = []
-        if action in ("star", "unstar"):
+        if action == "reached":
+            note = note_line(*confirm_visit(conn, ident, node_id))
+        elif action in ("star", "unstar"):
             if ident and not ra.token_ok("node-star", node_id):
                 note = note_line(False, ra.TOKEN_EXPIRED)
             else:

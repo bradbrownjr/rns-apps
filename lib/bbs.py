@@ -9,7 +9,7 @@ Identity (the verified remote_identity hash) is the key for everything;
 handles are display names looked up from users.json at render time, so a
 renamed handle shows everywhere. Sysops are recognized by identity only.
 
-Version: 1.5
+Version: 1.6
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -22,7 +22,7 @@ from contextlib import contextmanager
 
 import rnsapps as ra
 
-VERSION = "1.5"
+VERSION = "1.6"
 
 POST_INTERVAL = 30       # seconds between posts/mails per identity
 MAX_POST = 1500          # characters of the author's own text per post
@@ -151,6 +151,7 @@ MIGRATIONS = [
     _migrate_node_categories,
     # categories are listed by name, so the manual order is gone
     "ALTER TABLE node_categories DROP COLUMN sort",
+    "ALTER TABLE nodes ADD COLUMN last_confirmed INTEGER",
 ]
 
 

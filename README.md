@@ -50,10 +50,12 @@ Reticulum page address:
 | PREDICT | `predict.mu` | HF band and hour estimates between any two places, from live solar data |
 | GOPHER | `gopher.mu` | Gopher browser: menus, text files, search, bookmarks (public hosts only) |
 | FORMS | `forms.mu` | ICS-213, radiogram, net check-in, SKYWARN strips and more, filled one field per page; saved on the node and delivered over LXMF |
-| NODES | `nodes.mu` | Shared directory of NomadNet nodes and pages: up to three categories each (sysops manage the list), stars, edit, last heard, add from recently heard announces |
+| NODES | `nodes.mu` | Shared directory of NomadNet nodes and pages: up to three categories each (sysops manage the list), stars, edit, last heard, sysop-confirmed visits, add from recently heard announces |
 | WWW | `www.mu` | Text web browser: URLs or search words, followable links, public hosts only |
 | About | `about.mu` | Node info |
 | STATS | `stats.mu` | Gateway interfaces, neighbors, announces received (see [Gateway stats](#gateway-stats)) |
+
+In **NODES**, “Last heard” is the most recent announce from the node. “Last reached” is a sysop’s report for that specific page. After a successful visit, return to the listing’s **info** page and choose **Confirm my visit**. The directory keeps just the latest confirmation time, accepts one per page per day, and never polls destinations or logs visitors’ clicks. “No report” says nothing about availability.
 
 Every bpq-apps menu app is ported except AI and BATTLESHIP. Two need node configuration in `config.json`: `repeaterbook_token` (REPEATER) and `forms_deliver_to` (FORMS LXMF delivery). `node_categories` in `config.json` only seeds the NODES category list the first time the database is created or upgraded; after that, sysops manage categories on the Sysop page.
 

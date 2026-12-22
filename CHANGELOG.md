@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **nodes** 1.8 and **bbs** 1.6 distinguish announcements from sysop-confirmed page visits. The directory sends no probes and records no visitor activity.
+
 - **sysop** 1.4: pages for categories, boards, file areas and uploads link back to Nodes, Boards or Files. Fixed the links back to areas and pending uploads, which opened the Sysop menu.
 - **nodes** 1.7, **files** 1.3 and **msg** 1.2: sysops see links to manage categories, file areas, pending uploads and boards on the pages themselves.
 - **nodes** 1.5: a listing can have up to three categories and shows under each one. Authors and sysops can edit a listing's name, description and categories; stars stay.

@@ -359,5 +359,40 @@ class SysopShortcutTests(base.ClickMixin, base.DataDirTest):
                     self.assertNotIn(label, self.page(page, ident, **variables))
 
 
+class VisitTests(NodeTests):
+    def test_report_is_explicit_and_page_specific(self):
+        self.add()
+        self.add(SYSOP, name='Other', path='/page/other.mu')
+        self.conn.execute("INSERT INTO node_seen VALUES (?,?,1,1)", ('e' * 32, 'Name'))
+        entry = dict(v='entry', id=self.node_id('Example'))
+        out = self.page('nodes', SYSOP, **entry)
+        self.assertIn('Last reached (sysop): no report', out)
+        self.assertNotIn('Confirm my visit', self.page('nodes', ALICE, **entry))
+        self.assertIn('Visit confirmed.', self.click(out, 'Confirm my visit', SYSOP))
+        self.assertIn('Already confirmed', self.click(out, 'Confirm my visit', SYSOP))
+        self.assertNotIn('Confirm my visit', self.page('nodes', SYSOP, **entry))
+        self.assertIn('Last reached (sysop): 0 min ago', self.page('nodes', **entry))
+        self.assertIn('sysop reached 0 min ago', self.page('nodes'))
+        self.assertEqual(self.conn.execute("SELECT last_seen FROM node_seen").fetchone()[0], 1)
+        other = self.page('nodes', SYSOP, v='entry', id=self.node_id('Other'))
+        self.assertIn('Last reached (sysop): no report', other)
+        self.assertIn('Wait 30 seconds', self.click(other, 'Confirm my visit', SYSOP))
+        self.conn.execute("UPDATE nodes SET last_confirmed=1 WHERE last_confirmed IS NOT NULL")
+        self.assertIn('Visit confirmed.', self.click(out, 'Confirm my visit', SYSOP))
+
+    def test_report_requires_sysop_and_matching_token(self):
+        self.add()
+        entry = dict(v='entry', id=self.node_id('Example'))
+        out = self.page('nodes', SYSOP, **entry)
+        for user in (None, ALICE):
+            self.assertIn('Only a sysop', self.page('nodes', user, a='reached', **entry))
+        self.assertIn(ra.TOKEN_EXPIRED, self.page('nodes', SYSOP, a='reached', **entry))
+        self.conn.execute("UPDATE nodes SET path='/page/another.mu'")
+        self.assertIn(ra.TOKEN_EXPIRED, self.click(out, 'Confirm my visit', SYSOP))
+        self.conn.execute("UPDATE nodes SET path='/file/test'")
+        self.assertNotIn('Confirm my visit', self.page('nodes', SYSOP, **entry))
+        self.assertIsNone(self.conn.execute("SELECT last_confirmed FROM nodes").fetchone()[0])
+
+
 if __name__ == '__main__':
     unittest.main()
