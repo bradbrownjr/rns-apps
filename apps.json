@@ -148,6 +148,32 @@
         "description": "Legend of the Red Dragon",
         "page": "lord"
       }
+    ],
+    "Text Adventures": [
+      {
+        "name": "ZORK1",
+        "description": "Great Underground Empire",
+        "page": "adventure",
+        "vars": {
+          "g": "zork1"
+        }
+      },
+      {
+        "name": "ZORK2",
+        "description": "The Wizard of Frobozz",
+        "page": "adventure",
+        "vars": {
+          "g": "zork2"
+        }
+      },
+      {
+        "name": "ZORK3",
+        "description": "The Dungeon Master",
+        "page": "adventure",
+        "vars": {
+          "g": "zork3"
+        }
+      }
     ]
   }
 }

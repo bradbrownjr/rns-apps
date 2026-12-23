@@ -2,7 +2,7 @@
 """
 rns-apps home page: categorized app menu (port of bpq-apps apps.py).
 
-Version: 1.11
+Version: 1.12
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.11"
+VERSION = "1.12"
 
 # Left-aligned and pre-indented: centering (`c) would center every line of the
 # block on its own and shear the art.
@@ -136,7 +136,7 @@ def render():
                 name, description = "PROFILE", "Your profile"
             pad = " " * max(1, 9 - len(name))
             if app.get("page"):
-                out.append("{}{}{}".format(ra.link(name, app["page"]), pad, ra.esc(description)))
+                out.append("{}{}{}".format(ra.link(name, app["page"], **app.get("vars", {})), pad, ra.esc(description)))
             else:
                 out.append(ra.dim("{}{}{}".format(name, pad, description)))
 

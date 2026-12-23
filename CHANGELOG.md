@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **adventure** 1.0 plays Zork I, II and III. It keeps each player's game after every command. Sysops can add their own version 3 story files in `/data/apps/stories`.
+- **index** 1.12 has a Text Adventures section. Entries in `apps.json` can carry link variables in `vars`.
 - **about** 1.9 opens with a small drawing of a house on a lake.
 
 - **about** 1.8 shows an address for messaging the operator over LXMF when `sysop_lxmf` is set in `config.json`.
