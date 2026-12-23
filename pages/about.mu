@@ -2,7 +2,7 @@
 """
 About this node.
 
-Version: 1.8
+Version: 1.9
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -14,7 +14,21 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.8"
+VERSION = "1.9"
+
+# 21 columns, so it fits a phone. Above the text, since NomadNet wraps to the window.
+LAKEHOUSE = r"""
+     /\
+    /  \
+   /____\  _
+    /  \__|_|__
+   /___/       \
+  /___/_________\
+    || |[] _ []|
+    || |__|_|__|
+  ~~~~   ~~~~~   ~~~~
+     ~~~~~   ~~~~~
+"""
 
 
 def network_summary():
@@ -31,6 +45,8 @@ def render():
     ident = ra.identity()
     out = [
         ra.heading("About {}".format(cfg["node_name"])),
+        ra.literal(LAKEHOUSE.strip("\n")),
+        "",
         "MaineLAN Gateway connects people to Reticulum and to information from other networks and services.",
         "",
         "We run a Reticulum gateway and a propagation node for the community. The gateway connects Reticulum users, and the propagation node stores messages for later delivery.",

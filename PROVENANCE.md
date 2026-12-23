@@ -12,6 +12,7 @@ change, and offer it upstream.
 | lib/ionosphere.py | bpq-apps | apps/predict/ionosphere.py | 802d4f1 | 2026-10-06 | `datetime.utcnow()` replaced with timezone-aware `datetime.now(timezone.utc)` |
 | data/regions.json | bpq-apps | apps/predict/regions.json | 3aba9dc | 2026-10-06 | none |
 | data/forms/*.frm | bpq-apps | apps/forms/*.frm | c2f6ed5 | 2026-10-06 | none |
+| pages/about.mu (`LAKEHOUSE`) | mainelan | identity/lakehouse.txt | 5cb07d7 | 2026-12-23 | none |
 | data/question_pools/*.json | bpq-apps | apps/question_pools/*.json | untracked | 2026-10-06 | none (bpq-apps git-ignores these; hamtest.py downloads them) |
 
 ## Ported

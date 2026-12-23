@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **about** 1.9 opens with a small drawing of a house on a lake.
+
 - **about** 1.8 shows an address for messaging the operator over LXMF when `sysop_lxmf` is set in `config.json`.
 
 - **index** 1.11 displays optional local artwork, a welcome line and paginated community bulletins from the Gopher mirror. Other nodes keep their existing home screen.
