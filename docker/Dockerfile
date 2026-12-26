@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 LABEL org.opencontainers.image.source="https://github.com/bradbrownjr/rns-apps" \
       org.opencontainers.image.description="BBS-style NomadNet page node for Reticulum" \
