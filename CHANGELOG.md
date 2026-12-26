@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Security: a post or name starting with a stray accent or an invisible character can no longer hide the rest of a page, or add a heading or a page insert, in NomadNet.
 - The Docker image runs Python 3.13. NomadNet, RNS and LXMF stay at the same versions.
 - **adventure** 1.0 plays Zork I, II and III. It keeps each player's game after every command. Sysops can add their own version 3 story files in `/data/apps/stories`.
 - **index** 1.12 has a Text Adventures section. Entries in `apps.json` can carry link variables in `vars`.

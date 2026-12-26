@@ -35,6 +35,12 @@ HOSTILE = [
     "\\back",
     "x`:" + "a" * 32 + ":/page/evil.mu]",
     "a > b < c",
+    "\u0301`t",
+    "\u0301>>heading",
+    "\u200d-",
+    "\ufeff`{abc:/page/x.mu}",
+    "\x01`(alt`:/media/x.png)",
+    "\U0001f3fb\u0301#comment",
 ]
 
 
@@ -89,9 +95,11 @@ class Delegate:
 
 def nn_rows(markup, width=60):
     """Each display row NomadNet makes: text, links, fields, depth padding."""
+    from nomadnet.util import strip_modifiers
     urwid, mp = NN
     rows = []
-    for attrmap in mp.markup_to_attrmaps(markup, url_delegate=Delegate()):
+    # Browser.py deletes some characters before it parses, so do the same here.
+    for attrmap in mp.markup_to_attrmaps(strip_modifiers(markup), url_delegate=Delegate()):
         widget = attrmap.original_widget
         row = {"links": [], "fields": [], "indent": 0, "kind": type(widget).__name__}
 
@@ -204,6 +212,14 @@ class EscapeTests(EnvTestCase):
             self.assertNotIn("#!", ra.esc(text))
             self.assertTrue(all("#!" not in line for line in ra.paragraphs(text)))
 
+        for hidden in ("\u0301", "\u200d", "\x01", "\U0001f3fb", "\u0301\u202e"):
+            self.assertNotIn("#!", ra.esc("x #" + hidden + "!bg=f00").replace(hidden, ""))
+
+    def test_accents_inside_text_are_kept(self):
+        for text in ("m\u00e9m\u00e8re", "e\u0301t\u00e9", "\u0939\u093f\u0928\u094d\u0926\u0940", "\U0001f44d\U0001f3fd"):
+            self.assertEqual(ra.esc(text), text)
+        self.assertEqual(ra.esc("\u0301\u200d"), "")
+
     def test_nav_resets_section_depth(self):
         self.assertTrue(ra.nav().startswith("<\n"))
 
@@ -253,7 +269,8 @@ class NomadNetParserTests(EnvTestCase):
     def test_hostile_lines_render_as_text(self):
         markup = "\n".join(ra.paragraphs("\n".join(HOSTILE)) + ["END"])
         rows = nn_rows(markup)
-        self.assertEqual([r["text"] for r in rows], HOSTILE + ["END"])
+        from nomadnet.util import strip_modifiers
+        self.assertEqual([r["text"] for r in rows], [strip_modifiers(t) for t in HOSTILE] + ["END"])
         self.assertTrue(all(not r["links"] for r in rows))
 
     def test_body_lines_render_as_text(self):
