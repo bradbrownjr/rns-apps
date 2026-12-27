@@ -10,7 +10,7 @@ a handle or sending variables: only a holder of that identity's key passes.
 Every action link carries an action token (see rnsapps.token_ok), so a page
 on another node can't make a sysop's client run one. Deleting asks first.
 
-Version: 1.4
+Version: 1.5
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.4"
+VERSION = "1.5"
 USERS_PER_PAGE = 12
 CONFIRM = ("delboard", "rmfile", "delarea", "reject", "delcat")
 
@@ -74,7 +74,7 @@ def board_view(conn, board_id, note=""):
             ra.dim("Name"), ra.input_field("name", 30, b["name"]), ra.dim("Description"), ra.input_field("desc", 50, b["description"]),
             ra.submit("Save", "sysop", "name|desc", a="rename", v="board", b=board_id, **tok("rename", board_id)), ""]
     for col, label in (("readonly", "Read-only (only sysops post)"), ("locked", "Locked (nobody posts)"), ("hidden", "Hidden from non-sysops")):
-        out.append("{}  {}".format(ra.bold("[x]") if b[col] else "[ ]",
+        out.append("{}  {}".format(ra.bold("[x]") if b[col] else ra.esc("[ ]"),
                                    ra.link(label, "sysop", a="toggle", col=col, v="board", b=board_id, **tok("toggle", board_id))))
     out += ["", ra.link("Move up", "sysop", a="up", v="boards", b=board_id, **tok("up", board_id)), "  ",
             ra.link("Move down", "sysop", a="down", v="boards", b=board_id, **tok("down", board_id))]
@@ -136,7 +136,7 @@ def area_view(conn, fid, note=""):
         out.append(ra.color(note, ra.C_OK))
     out += ["", ra.dim("Name"), ra.input_field("name", 30, r["name"]), ra.dim("Description"), ra.input_field("desc", 50, r["description"]),
             ra.submit("Save", "sysop", "name|desc", a="renamearea", v="area", f=fid, **tok("renamearea", fid)), "",
-            "{}  {}".format(ra.bold("[x]") if r["hidden"] else "[ ]",
+            "{}  {}".format(ra.bold("[x]") if r["hidden"] else ra.esc("[ ]"),
                             ra.link("Hidden from non-sysops", "sysop", a="togglearea", v="area", f=fid, **tok("togglearea", fid)))]
     if not r["hidden"] and fid in bbs.hidden_area_ids(conn):
         out.append(ra.dim("A parent area is hidden, so this one is too."))

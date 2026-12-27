@@ -159,6 +159,15 @@ class EscapeTests(EnvTestCase):
         self.assertEqual(ra.esc(">x"), "\\>x")
         self.assertEqual(ra.esc("`t"), "`!`!\\`t")
         self.assertEqual(ra.esc("a#b"), "a#b")
+
+    def test_text_cannot_hold_a_link(self):
+        self.assertEqual(ra.esc("see [https://example.com]"), "see \\[https://example.com]")
+        self.assertEqual(ra.esc("[x`:/page/e.mu]"), "\\[x\\`:/page/e.mu]")
+        self.assertEqual(ra.esc("\\[x]"), "\\\\\\[x]")
+        for shown in (ra.dim("[x]"), ra.bold("[x]"), ra.color("[x]", "fff"), ra.heading("[x]")):
+            self.assertIn("\\[x]", shown)
+
+    def test_empty_text_is_left_alone(self):
         self.assertEqual(ra.esc(""), "")
 
     def test_paragraphs_and_body_lines_keep_every_line(self):

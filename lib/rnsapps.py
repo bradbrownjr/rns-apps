@@ -9,7 +9,7 @@ micron. The page gets no stdin, and its environment holds only PATH plus:
     field_<name>      submitted form fields
     var_<name>        link variables
 
-Version: 1.14
+Version: 1.15
 Author: Brad Brown Jr (KC1JMH)
 """
 
@@ -34,7 +34,7 @@ import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-VERSION = "1.14"
+VERSION = "1.15"
 
 # NomadNet passes no environment beyond PATH, so these defaults are what the
 # container uses. The env overrides exist for running pages locally.
@@ -156,11 +156,15 @@ def esc(text):
     "#!" becomes "#\\!": NomadNet looks for #!bg= and #!fg= anywhere in a
     page (Browser.py), so user text could otherwise recolor the whole page.
 
+    "[" gets a backslash because MeshChat's parser (micron-parser, makeOutput)
+    starts a link there even without a backtick, so a post could otherwise hold
+    a link with any label. Both parsers print "\\[" as "[".
+
     NomadNet deletes some characters before any of that, so they can't be left
     where one would hide the character that needs escaping (see _unhide).
     """
     text = _unhide(str(text).replace("\r", " ").replace("\n", " "))
-    out = text.replace("\\", "\\\\").replace("`", "\\`").replace("#!", "#\\!")
+    out = text.replace("\\", "\\\\").replace("`", "\\`").replace("#!", "#\\!").replace("[", "\\[")
     if text and text[0] in LINE_MARKUP:
         return "\\" + out
     if text.startswith("`"):
