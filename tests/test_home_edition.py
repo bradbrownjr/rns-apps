@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import importlib.machinery
 import importlib.util
 import os
@@ -26,3 +27,15 @@ class EditionTests(unittest.TestCase):
             self.assertIn("Beginning", page)
             self.assertIn(r"\`F900", page)
         self.assertIn("unavailable", home.bulletin({}, "../../secret"))
+
+    def test_holidays(self):
+        book = {"timezone": "America/New_York", "calendar": {"2026-12-31": ["eve"], "2027-1-1": ["new"]},
+                "days": {"eve": ["New Year's Eve", "See you in {next}."], "new": ["New `Year", "Welcome to {year}."]}}
+        # 3 AM UTC on January 1 is still New Year's Eve in Maine.
+        early = home.holidays({"holidays": book}, datetime(2027, 1, 1, 3, tzinfo=timezone.utc))
+        self.assertEqual(early, ["`!New Year's Eve`!", "See you in 2027."])
+        later = home.holidays({"holidays": book}, datetime(2027, 1, 1, 6, tzinfo=timezone.utc))
+        self.assertEqual(later, ["`!New \\`Year`!", "Welcome to 2027."])
+        self.assertEqual(home.holidays({"holidays": book}, datetime(2027, 1, 5, tzinfo=timezone.utc)), [])
+        for broken in ({}, {"holidays": None}, {"holidays": {**book, "timezone": "Nowhere/Here"}}, {"holidays": {**book, "days": {}}}):
+            self.assertEqual(home.holidays(broken, datetime(2027, 1, 1, 6, tzinfo=timezone.utc)), [])

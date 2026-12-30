@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **index** 1.13 names today's holiday, with a line about it, when the local edition in `gopher.json` has a holiday calendar.
 - Security: square brackets in a post or name no longer become a link in MeshChat, where the poster could choose the label. Times shown in brackets on the wall and other pages are plain text there again.
 - Security: a post or name starting with a stray accent or an invisible character can no longer hide the rest of a page, or add a heading or a page insert, in NomadNet.
 - The Docker image runs Python 3.13. NomadNet, RNS and LXMF stay at the same versions.

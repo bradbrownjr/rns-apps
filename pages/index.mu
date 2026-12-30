@@ -2,18 +2,19 @@
 """
 rns-apps home page: categorized app menu (port of bpq-apps apps.py).
 
-Version: 1.12
+Version: 1.13
 Author: Brad Brown Jr (KC1JMH)
 """
 
 import os
 import sys
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 import bbs  # noqa: E402
 import rnsapps as ra  # noqa: E402
 
-VERSION = "1.12"
+VERSION = "1.13"
 
 # Left-aligned and pre-indented: centering (`c) would center every line of the
 # block on its own and shear the art.
@@ -72,6 +73,22 @@ def local_edition():
     return edition if isinstance(edition, dict) else {}
 
 
+def holidays(edition, now=None):
+    """Today's holidays from the local edition: a name and one line about it each."""
+    try:
+        book = edition["holidays"]
+        now = (now or ra.utc_now()).astimezone(ZoneInfo(book["timezone"]))
+        today = book["calendar"].get("{0.year}-{0.month}-{0.day}".format(now), [])
+        out = []
+        for name in today[:4]:
+            title, about = book["days"][name]
+            about = about.replace("{year}", str(now.year)).replace("{next}", str(now.year + 1))
+            out += ["`!{}`!".format(ra.esc(title[:60])), ra.esc(about[:100])]
+        return out
+    except (KeyError, TypeError, ValueError, AttributeError, OSError):  # No holidays here, or no time zones
+        return []
+
+
 def bulletin(articles, slug):
     """Read only in-memory public content, with short pages for slow links."""
     story = articles.get(slug)
@@ -115,6 +132,7 @@ def render():
         "`a",
         "",
         welcome(ident),
+        *holidays(edition),
         ra.divider(),
     ]
 
